@@ -44,7 +44,7 @@ jobs:
         run: test "$RUNNER_ENVIRONMENT" = 'github-hosted'
 
       - name: Checkout Repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           submodules: 'recursive'
@@ -123,7 +123,7 @@ jobs:
             appimage-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.abi }}-${{ hashFiles('.github/workflows/build-appimage.yml', 'scripts/build-appimage.sh', 'app/deploy/linux/appimage/*.patch', 'packaging/flatpak/com.moonlight_stream.Moonlight.json') }}-
 
       - name: Checkout SDL3
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: libsdl-org/SDL
           ref: ${{ steps.toolchain.outputs.sdl }}
@@ -141,7 +141,7 @@ jobs:
           sudo cp -a "$DEP_STAGE/usr/local/." /usr/local/
 
       - name: Checkout sdl2-compat
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: libsdl-org/sdl2-compat
           ref: ${{ steps.toolchain.outputs.sdlcompat }}
@@ -159,7 +159,7 @@ jobs:
           sudo cp -a "$DEP_STAGE/usr/local/." /usr/local/
 
       - name: Checkout SDL_ttf
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: libsdl-org/SDL_ttf
           ref: ${{ steps.toolchain.outputs.sdl_ttf }}
@@ -177,7 +177,7 @@ jobs:
           sudo cp -a "$DEP_STAGE/usr/local/." /usr/local/
 
       - name: Checkout libva
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: intel/libva
           ref: 710eb465c6277ee2cac3e6948767b01eebe7e77a
@@ -194,7 +194,7 @@ jobs:
           sudo cp -a "$DEP_STAGE/usr/local/." /usr/local/
 
       - name: Checkout libplacebo
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: haasn/libplacebo
           ref: ${{ steps.toolchain.outputs.libplacebo }}
@@ -262,7 +262,7 @@ jobs:
           test "$(git -C deps/libvdpau rev-parse HEAD)" = "$VDPAU_SHA"
 
       - name: Checkout FFmpeg
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: cgutman/FFmpeg
           ref: ${{ steps.toolchain.outputs.ffmpeg }}
@@ -333,7 +333,7 @@ jobs:
           grep -Fx "Moonlight $CI_VERSION" wayland-version.txt
 
       - name: Upload Binaries
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: Moonlight-LinuxAppImage-${{ env.CI_VERSION }}
           path: build/installer-release/Moonlight-${{ env.CI_VERSION }}-x86_64.AppImage

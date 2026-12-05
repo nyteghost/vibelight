@@ -1,6 +1,5 @@
 import QtQuick 2.0
 import QtQuick.Controls 2.2
-import "PopupFocus.js" as PopupFocus
 
 import ComputerManager 1.0
 
@@ -26,13 +25,13 @@ Item {
 
     // Allow user to back out of pairing
     Keys.onEscapePressed: {
-        if (!PopupFocus.rejectTopModal()) Qt.quit()
+        Qt.quit()
     }
     Keys.onBackPressed: {
-        if (!PopupFocus.rejectTopModal()) Qt.quit()
+        Qt.quit()
     }
     Keys.onCancelPressed: {
-        if (!PopupFocus.rejectTopModal()) Qt.quit()
+        Qt.quit()
     }
 
     StackView.onActivated: {

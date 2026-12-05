@@ -4,6 +4,8 @@ CONFIG += c++17
 
 unix:!macx {
     TARGET = moonlight
+} else:win32 {
+    TARGET = Vibelight
 } else {
     # On macOS, this is the name displayed in the global menu bar
     TARGET = Moonlight
@@ -172,7 +174,7 @@ win32:!winrt {
 }
 macx {
     !disable-prebuilts {
-        LIBS += -lssl.3 -lcrypto.3 -lavcodec.62 -lavutil.60 -lswscale.9 -lopus.0 -lSDL2 -lSDL2_ttf -lplacebo
+        LIBS += -lssl.3 -lcrypto.3 -lavcodec.63 -lavutil.61 -lswscale.10 -lopus.0 -lSDL2 -lSDL2_ttf -lplacebo
         CONFIG += discord-rpc libplacebo
     }
 
@@ -220,6 +222,7 @@ SOURCES += \
     streaming/session.cpp \
     streaming/gpuperformancehold.cpp \
     streaming/gamescopecomposition.cpp \
+    streaming/shortcutmenu.cpp \
     streaming/audio/audio.cpp \
     streaming/audio/renderers/sdlaud.cpp \
     gui/computermodel.cpp \
@@ -293,6 +296,14 @@ HEADERS += \
     streaming/video/pyrowave/pyrowavelinkpolicy.h \
     streaming/video/pyrowave/pyrowavebitrate.h \
     streaming/gamescopecomposition.h \
+    settings/hostprofile.h \
+    settings/hostprofilestore.h \
+    settings/mousecapturepolicy.h \
+    settings/mousecapturestore.h \
+    streaming/input/input.h \
+    streaming/session.h \
+    streaming/shortcutmenu.h \
+    streaming/vibelight_logic.h \
     streaming/audio/renderers/renderer.h \
     streaming/audio/renderers/sdl.h \
     gui/computermodel.h \
@@ -596,9 +607,6 @@ linux:!disable-kwin-scanout-guard:packagesExist(wayland-client) {
         DEFINES += HAVE_QTDBUS
     }
 }
-!disable-h264bitstream {
-    DEFINES += HAVE_H264BITSTREAM
-}
 
 # PyroWave decoding runs on Vulkan. Windows shares D3D11 surfaces; Linux
 # presents the decoded planes through libplacebo. macOS exports MoltenVK images
@@ -706,8 +714,8 @@ win32:CONFIG(release, debug|release): LIBS += -L$$OUT_PWD/../h264bitstream/relea
 else:win32:CONFIG(debug, debug|release): LIBS += -L$$OUT_PWD/../h264bitstream/debug/ -lh264bitstream
 else:unix: LIBS += -L$$OUT_PWD/../h264bitstream/ -lh264bitstream
 
-INCLUDEPATH += $$PWD/../h264bitstream/h264bitstream
-DEPENDPATH += $$PWD/../h264bitstream/h264bitstream
+INCLUDEPATH += $$PWD/../h264bitstream
+DEPENDPATH += $$PWD/../h264bitstream
 
 !winrt {
     win32:CONFIG(release, debug|release): LIBS += -L$$OUT_PWD/../AntiHooking/release/ -lAntiHooking
@@ -744,8 +752,8 @@ unix:!macx: {
 win32 {
     RC_ICONS = moonlight.ico
     QMAKE_TARGET_COMPANY = Moonlight Game Streaming Project
-    QMAKE_TARGET_DESCRIPTION = Moonlight Game Streaming Client
-    QMAKE_TARGET_PRODUCT = Moonlight
+    QMAKE_TARGET_DESCRIPTION = Vibelight Game Streaming Client (fork of Moonlight, written with Claude)
+    QMAKE_TARGET_PRODUCT = Vibelight
 
     CONFIG -= embed_manifest_exe
     QMAKE_LFLAGS += /MANIFEST:embed /MANIFESTINPUT:$${PWD}/Moonlight.exe.manifest
@@ -796,3 +804,8 @@ linux {
     SOURCES += streaming/gr10recovery.cpp
     HEADERS += streaming/gr10recovery.h
 }
+
+# Short git commit of this build, shown in Settings and in the diagnostics file
+BUILD_COMMIT = $$system(git rev-parse --short=7 HEAD)
+isEmpty(BUILD_COMMIT): BUILD_COMMIT = unknown
+DEFINES += BUILD_COMMIT=\\\"$$BUILD_COMMIT\\\"

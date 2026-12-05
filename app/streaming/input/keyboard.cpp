@@ -3,6 +3,11 @@
 #include <Limelight.h>
 #include "SDL_compat.h"
 
+#include <QSettings>
+
+#include "streaming/vibelight_logic.h"
+#include "settings/mousecapturestore.h"
+
 #define VK_0 0x30
 #define VK_A 0x41
 
@@ -12,6 +17,15 @@
 #define VK_F13 0x7C
 #define VK_NUMPAD0 0x60
 #endif
+
+#define MAKE_KEYPRESS_STATE(code, modifiers, flags) \
+    ((uint32_t)(uint16_t)(code) | \
+    ((uint32_t)(uint8_t)((modifiers) & MODIFIER_EXTENDED) << 16) | \
+    ((uint32_t)(uint8_t)(flags) << 24))
+
+#define GET_KEYPRESS_CODE(x) ((short)((x) & 0xFFFF))
+#define GET_KEYPRESS_EXTENDED_MODIFIER(x) ((char)(((x) >> 16) & 0xFF))
+#define GET_KEYPRESS_FLAGS(x) ((char)(((x) >> 24) & 0xFF))
 
 void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
 {
@@ -31,8 +45,13 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Detected mouse capture toggle combo");
 
-        // Stop handling future input
-        setCaptureActive(!isCaptureActive());
+        // Stop handling future input. A hold-Ctrl+Alt release counts as "captured"
+        // so this combo still means what the user expects.
+        {
+            bool wasCaptured = isCaptureActive() || m_CtrlAltMouseReleased;
+            m_CtrlAltMouseReleased = false;
+            setCaptureActive(!wasCaptured);
+        }
 
         // Force raise all keys to ensure they aren't stuck,
         // since we won't get their key up events.
@@ -74,7 +93,11 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
         setCaptureActive(false);
 
         // Toggle mouse mode
-        m_AbsoluteMouseMode = !m_AbsoluteMouseMode;
+        m_MouseCapturePolicy.toggleMouseMode();
+        {
+            QSettings settings;
+            vibelight::saveKeepMouseUnlocked(settings, keepsMouseUnlocked());
+        }
 
         // Recapture input
         setCaptureActive(true);
@@ -122,7 +145,7 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
             }
 
             // Send this text to the PC
-            LiSendUtf8TextEvent(text, (unsigned int)strlen(text));
+            typeText(text, strlen(text));
 
             // SDL_GetClipboardText() allocates, so we must free
             SDL_free((void*)text);
@@ -176,8 +199,109 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
         updateKeyboardGrabState();
         break;
 
+    case KeyComboToggleShortcutMenu:
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Detected shortcut menu toggle combo");
+        Session::get()->toggleShortcutMenu();
+        break;
+
+    case KeyComboPullClipboard:
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Detected get host clipboard combo");
+        if (Session::get() != nullptr) {
+            Session::get()->startHostClipboardPull(); // runs in the background
+        }
+        break;
+
     default:
         Q_UNREACHABLE();
+    }
+}
+
+void SdlInputHandler::sendHostKeyCombo(const unsigned short* vkCodes, int count)
+{
+    // Release anything the user is physically holding so it can't combine with our chord
+    raiseAllKeys();
+
+    auto modifierFor = [](unsigned short vk) -> int {
+        switch (vk) {
+        case 0x10: case 0xA0: case 0xA1: return MODIFIER_SHIFT;
+        case 0x11: case 0xA2: case 0xA3: return MODIFIER_CTRL;
+        case 0x12: case 0xA4: case 0xA5: return MODIFIER_ALT;
+        case 0x5B: case 0x5C:            return MODIFIER_META;
+        default:                         return 0;
+        }
+    };
+
+    // Keys that Windows treats as "extended" (matches the handling in handleKeyEvent)
+    auto isExtended = [](unsigned short vk) -> bool {
+        return (vk >= 0x21 && vk <= 0x28) || vk == 0x2C || vk == 0x2D || vk == 0x2E ||
+               vk == 0x5B || vk == 0x5C || vk == 0x5D || vk == 0xA3 || vk == 0xA5;
+    };
+
+    int modifiers = 0;
+
+    for (int i = 0; i < count; i++) {
+        modifiers |= modifierFor(vkCodes[i]);
+        int eventModifiers = modifiers | (isExtended(vkCodes[i]) ? MODIFIER_EXTENDED : 0);
+        LiSendKeyboardEvent2((short)(vkCodes[i] | 0x8000), KEY_ACTION_DOWN, (char)eventModifiers, 0);
+    }
+
+    // Give the host a moment to register the chord before releasing it
+    SDL_Delay(15);
+
+    for (int i = count - 1; i >= 0; i--) {
+        modifiers &= ~modifierFor(vkCodes[i]);
+        int eventModifiers = modifiers | (isExtended(vkCodes[i]) ? MODIFIER_EXTENDED : 0);
+        LiSendKeyboardEvent2((short)(vkCodes[i] | 0x8000), KEY_ACTION_UP, (char)eventModifiers, 0);
+    }
+}
+
+void SdlInputHandler::typeText(const char* utf8, size_t length)
+{
+    const bool asKeys = Session::get() != nullptr ? Session::get()->typeAsKeyPresses()
+                                                  : QSettings().value("vibelight/typeAsKeyPresses", false).toBool();
+    if (!asKeys) {
+        LiSendUtf8TextEvent(utf8, (unsigned int)length);
+        return;
+    }
+
+    const unsigned short VK_LSHIFT_CODE = 0xA0;
+
+    for (size_t i = 0; i < length; ) {
+        unsigned char c = (unsigned char)utf8[i];
+
+        // A CRLF is one Enter press
+        if (c == '\r' && i + 1 < length && utf8[i + 1] == '\n') {
+            i++;
+            continue;
+        }
+
+        unsigned short vk = 0;
+        bool shift = false;
+        if (c < 0x80 && vibelight::asciiToKey((char)c, vk, shift)) {
+            if (shift) {
+                LiSendKeyboardEvent2((short)(VK_LSHIFT_CODE | 0x8000), KEY_ACTION_DOWN, MODIFIER_SHIFT, 0);
+            }
+            LiSendKeyboardEvent2((short)(vk | 0x8000), KEY_ACTION_DOWN, shift ? MODIFIER_SHIFT : 0, 0);
+            LiSendKeyboardEvent2((short)(vk | 0x8000), KEY_ACTION_UP, shift ? MODIFIER_SHIFT : 0, 0);
+            if (shift) {
+                LiSendKeyboardEvent2((short)(VK_LSHIFT_CODE | 0x8000), KEY_ACTION_UP, 0, 0);
+            }
+            i++;
+
+            // Don't overrun the host's input queue on long text
+            SDL_Delay(2);
+        }
+        else {
+            // Not on a US keyboard: send this one character (1-4 bytes) as Unicode
+            size_t len = 1;
+            while (i + len < length && ((unsigned char)utf8[i + len] & 0xC0) == 0x80 && len < 4) {
+                len++;
+            }
+            LiSendUtf8TextEvent(utf8 + i, (unsigned int)len);
+            i += len;
+        }
     }
 }
 
@@ -185,11 +309,55 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
 {
     short keyCode;
     char modifiers;
+    char flags;
     bool shouldNotConvertToScanCodeOnServer = false;
 
     if (event->repeat) {
         // Ignore repeat key down events
         SDL_assert(event->state == SDL_PRESSED);
+        return;
+    }
+
+    // Holding left Alt + Ctrl + Z (without Shift) frees the mouse so it can leave the window
+    // or reach the shortcuts button. The Z key itself is not sent to the host. Left Alt only,
+    // since AltGr reports as Ctrl+RAlt on many layouts. Ctrl+Alt+Shift+Z (release/grab toggle)
+    // and the other Ctrl+Alt+Shift shortcuts are unaffected.
+    bool swallowReleaseKey = false;
+    if (m_CtrlAltReleaseEnabled) {
+        const bool ctrlAltOnly = (event->keysym.mod & KMOD_CTRL) && (event->keysym.mod & KMOD_LALT) &&
+                                 !(event->keysym.mod & KMOD_SHIFT);
+        if (event->keysym.sym == SDLK_z) {
+            if (event->state == SDL_PRESSED && ctrlAltOnly) {
+                m_ReleaseKeyHeld = true;
+                m_SwallowReleaseKeyUp = true;
+                swallowReleaseKey = true;
+            }
+            else if (event->state == SDL_RELEASED) {
+                m_ReleaseKeyHeld = false;
+                if (m_SwallowReleaseKeyUp) {
+                    m_SwallowReleaseKeyUp = false;
+                    swallowReleaseKey = true;
+                }
+            }
+        }
+
+        bool ctrlAltHeld = m_ReleaseKeyHeld && ctrlAltOnly;
+        if (ctrlAltHeld && !m_CtrlAltMouseReleased && isCaptureActive()) {
+            m_CtrlAltMouseReleased = true;
+            setCaptureActive(false);
+        }
+        else if (!ctrlAltHeld && m_CtrlAltMouseReleased) {
+            m_CtrlAltMouseReleased = false;
+            // Only re-grab if the pointer is still over our window. Otherwise the
+            // user clicked elsewhere or is mid-move, and the normal click-to-capture
+            // path takes over.
+            if (SDL_GetMouseFocus() == m_Window && !isCaptureActive()) {
+                setCaptureActive(true);
+            }
+        }
+    }
+
+    if (swallowReleaseKey) {
         return;
     }
 
@@ -272,7 +440,9 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
             case SDL_SCANCODE_CLEAR:
                 keyCode = 0x0C;
                 break;
-            case SDL_SCANCODE_KP_ENTER: // FIXME: Is this correct?
+            case SDL_SCANCODE_KP_ENTER:
+                modifiers |= MODIFIER_EXTENDED;
+                Q_FALLTHROUGH();
             case SDL_SCANCODE_RETURN:
                 keyCode = 0x0D;
                 break;
@@ -290,27 +460,35 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
                 break;
             case SDL_SCANCODE_PAGEUP:
                 keyCode = 0x21;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_PAGEDOWN:
                 keyCode = 0x22;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_END:
                 keyCode = 0x23;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_HOME:
                 keyCode = 0x24;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_LEFT:
                 keyCode = 0x25;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_UP:
                 keyCode = 0x26;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_RIGHT:
                 keyCode = 0x27;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_DOWN:
                 keyCode = 0x28;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_SELECT:
                 keyCode = 0x29;
@@ -320,12 +498,15 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
                 break;
             case SDL_SCANCODE_PRINTSCREEN:
                 keyCode = 0x2C;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_INSERT:
                 keyCode = 0x2D;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_DELETE:
                 keyCode = 0x2E;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_HELP:
                 keyCode = 0x2F;
@@ -355,6 +536,7 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
                 break;
             case SDL_SCANCODE_KP_DIVIDE:
                 keyCode = 0x6F;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_NUMLOCKCLEAR:
                 keyCode = 0x90;
@@ -373,48 +555,60 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
                 break;
             case SDL_SCANCODE_RCTRL:
                 keyCode = 0xA3;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_LALT:
                 keyCode = 0xA4;
                 break;
             case SDL_SCANCODE_RALT:
                 keyCode = 0xA5;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_LGUI:
                 if (!isSystemKeyCaptureActive()) {
                     return;
                 }
                 keyCode = 0x5B;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_RGUI:
                 if (!isSystemKeyCaptureActive()) {
                     return;
                 }
                 keyCode = 0x5C;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_APPLICATION:
                 keyCode = 0x5D;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_AC_BACK:
                 keyCode = 0xA6;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_AC_FORWARD:
                 keyCode = 0xA7;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_AC_REFRESH:
                 keyCode = 0xA8;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_AC_STOP:
                 keyCode = 0xA9;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_AC_SEARCH:
                 keyCode = 0xAA;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_AC_BOOKMARKS:
                 keyCode = 0xAB;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_AC_HOME:
                 keyCode = 0xAC;
+                modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_SEMICOLON:
                 keyCode = 0xBA;
@@ -472,17 +666,40 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
         }
     }
 
+    keyCode |= 0x8000;
+    flags = shouldNotConvertToScanCodeOnServer ? SS_KBE_FLAG_NON_NORMALIZED : 0;
+
     // Track the key state so we always know which keys are down
     if (event->state == SDL_PRESSED) {
-        m_KeysDown.insert(keyCode);
+        m_KeysDown.insert(MAKE_KEYPRESS_STATE(keyCode, modifiers, flags));
     }
     else {
-        m_KeysDown.remove(keyCode);
+        m_KeysDown.remove(MAKE_KEYPRESS_STATE(keyCode, modifiers, flags));
     }
 
-    LiSendKeyboardEvent2(0x8000 | keyCode,
-                        event->state == SDL_PRESSED ?
-                            KEY_ACTION_DOWN : KEY_ACTION_UP,
-                        modifiers,
-                        shouldNotConvertToScanCodeOnServer ? SS_KBE_FLAG_NON_NORMALIZED : 0);
+    LiSendKeyboardEvent2(keyCode,
+                         event->state == SDL_PRESSED ?
+                             KEY_ACTION_DOWN : KEY_ACTION_UP,
+                         modifiers,
+                         flags);
+}
+
+void SdlInputHandler::raiseAllKeys()
+{
+    if (m_KeysDown.isEmpty()) {
+        return;
+    }
+
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Raising %d keys",
+                (int)m_KeysDown.count());
+
+    for (auto keyDown : std::as_const(m_KeysDown)) {
+        LiSendKeyboardEvent2(GET_KEYPRESS_CODE(keyDown),
+                             KEY_ACTION_UP,
+                             GET_KEYPRESS_EXTENDED_MODIFIER(keyDown),
+                             GET_KEYPRESS_FLAGS(keyDown));
+    }
+
+    m_KeysDown.clear();
 }

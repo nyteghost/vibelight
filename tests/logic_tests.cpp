@@ -1,0 +1,355 @@
+// Tests for app/streaming/vibelight_logic.h. Build and run with:
+//   g++ -std=c++17 -Wall -Wextra -I app tests/logic_tests.cpp -o logic_tests && ./logic_tests
+
+#include "streaming/vibelight_logic.h"
+#include "settings/hostprofile.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+static int g_failures = 0;
+
+#define CHECK(cond) \
+    do { \
+        if (!(cond)) { \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
+            g_failures++; \
+        } \
+    } while (0)
+
+static void expectKey(char c, unsigned short vk, bool shift)
+{
+    unsigned short gotVk = 0;
+    bool gotShift = false;
+    bool ok = vibelight::asciiToKey(c, gotVk, gotShift);
+    if (!ok || gotVk != vk || gotShift != shift) {
+        std::printf("FAIL asciiToKey('%c' 0x%02x): got ok=%d vk=0x%02X shift=%d, want vk=0x%02X shift=%d\n",
+                    (c >= 32 && c < 127) ? c : '?', (unsigned char)c, ok, gotVk, gotShift, vk, shift);
+        g_failures++;
+    }
+}
+
+static void testIdleSessionGuard()
+{
+    using vibelight::IdleSessionGuard;
+    CHECK(IdleSessionGuard::idleTimeoutMs == 30u * 60u * 1000u);
+    CHECK(IdleSessionGuard::responseTimeoutMs == 2u * 60u * 1000u);
+    const std::uint32_t start = 1000;
+    IdleSessionGuard guard(start);
+    CHECK(!guard.needsPrompt(start));
+    CHECK(!guard.needsPrompt(start + IdleSessionGuard::idleTimeoutMs - 1));
+    guard.noteInput(start + 10000);
+    CHECK(!guard.needsPrompt(start + IdleSessionGuard::idleTimeoutMs));
+    const std::uint32_t deadline = start + 10000 + IdleSessionGuard::idleTimeoutMs;
+    CHECK(guard.needsPrompt(deadline));
+    guard.promptOpened(deadline);
+    CHECK(!guard.needsPrompt(deadline));
+    CHECK(guard.responseSecondsLeft(deadline) == 120u);
+    guard.noteInput(deadline + 5000);
+    CHECK(!guard.promptExpired(deadline + 119999));
+    CHECK(guard.responseSecondsLeft(deadline + 119999) == 1u);
+    CHECK(guard.promptExpired(deadline + 120000));
+    guard.confirmed(deadline + 120000);
+    CHECK(!guard.needsPrompt(deadline + 120000));
+    CHECK(guard.needsPrompt(deadline + 120000 + IdleSessionGuard::idleTimeoutMs));
+    const std::uint32_t nearWrap = 0xfffffff0u;
+    IdleSessionGuard wrap(nearWrap);
+    CHECK(!wrap.needsPrompt(nearWrap + IdleSessionGuard::idleTimeoutMs - 1u));
+    CHECK(wrap.needsPrompt(nearWrap + IdleSessionGuard::idleTimeoutMs));
+    wrap.promptOpened(nearWrap + IdleSessionGuard::idleTimeoutMs);
+    CHECK(wrap.promptExpired(nearWrap + IdleSessionGuard::idleTimeoutMs +
+                             IdleSessionGuard::responseTimeoutMs));
+}
+
+static void testKeys()
+{
+    // Letters and digits
+    expectKey('a', 0x41, false);
+    expectKey('z', 0x5A, false);
+    expectKey('A', 0x41, true);
+    expectKey('Z', 0x5A, true);
+    expectKey('0', 0x30, false);
+    expectKey('9', 0x39, false);
+
+    // Shifted digits
+    expectKey('!', 0x31, true);
+    expectKey('@', 0x32, true);
+    expectKey('#', 0x33, true);
+    expectKey('(', 0x39, true);
+    expectKey(')', 0x30, true);
+
+    // Punctuation, plain and shifted
+    expectKey('-', 0xBD, false);
+    expectKey('_', 0xBD, true);
+    expectKey('=', 0xBB, false);
+    expectKey('+', 0xBB, true);
+    expectKey('[', 0xDB, false);
+    expectKey('{', 0xDB, true);
+    expectKey(']', 0xDD, false);
+    expectKey('}', 0xDD, true);
+    expectKey('\\', 0xDC, false);
+    expectKey('|', 0xDC, true);
+    expectKey(';', 0xBA, false);
+    expectKey(':', 0xBA, true);
+    expectKey('\'', 0xDE, false);
+    expectKey('"', 0xDE, true);
+    expectKey(',', 0xBC, false);
+    expectKey('<', 0xBC, true);
+    expectKey('.', 0xBE, false);
+    expectKey('>', 0xBE, true);
+    expectKey('/', 0xBF, false);
+    expectKey('?', 0xBF, true);
+    expectKey('`', 0xC0, false);
+    expectKey('~', 0xC0, true);
+
+    // Whitespace
+    expectKey(' ', 0x20, false);
+    expectKey('\n', 0x0D, false);
+    expectKey('\r', 0x0D, false);
+    expectKey('\t', 0x09, false);
+
+    // Everything printable on a US keyboard must be typeable, and nothing else should be
+    for (int c = 0x20; c < 0x7F; c++) {
+        unsigned short vk;
+        bool shift;
+        CHECK(vibelight::asciiToKey((char)c, vk, shift));
+    }
+
+    // No key for control characters and non-ASCII bytes
+    unsigned short vk;
+    bool shift;
+    CHECK(!vibelight::asciiToKey('\0', vk, shift));
+    CHECK(!vibelight::asciiToKey('\x07', vk, shift));
+    CHECK(!vibelight::asciiToKey('\x7F', vk, shift));
+    CHECK(!vibelight::asciiToKey((char)0xC3, vk, shift));
+}
+
+static void testAnalyzeConnection()
+{
+    using namespace vibelight;
+    ConnectionSample s;
+    s.currentMbps = 50; s.receivedMbps = 50; s.rttMs = 20; s.fps = 60;
+
+    // Clean: same advice as the simple rule
+    BitrateAdvice a = analyzeConnection(s);
+    CHECK(a.bottleneck == Bottleneck::None);
+    CHECK(a.mbps == 63);
+
+    // Network loss: back off, blame the network
+    s.dropPercent = 5.0;
+    a = analyzeConnection(s);
+    CHECK(a.bottleneck == Bottleneck::Network);
+    CHECK(a.mbps == 30);
+
+    // Slow decoding with a clean network: keep the bitrate, blame the PC
+    s.dropPercent = 0.0; s.avgDecodeMs = 15.0;
+    a = analyzeConnection(s);
+    CHECK(a.bottleneck == Bottleneck::Decoder);
+    CHECK(a.mbps == 50);
+
+    // Frames dropped before display with a clean network
+    s.avgDecodeMs = 4.0; s.pacerDropPercent = 3.0;
+    a = analyzeConnection(s);
+    CHECK(a.bottleneck == Bottleneck::Decoder);
+
+    // Loss wins over decoder suspicion (the network is the first thing to fix)
+    s.dropPercent = 4.0;
+    a = analyzeConnection(s);
+    CHECK(a.bottleneck == Bottleneck::Network);
+
+    // Unsteady path without loss: hold and shave 10%
+    s.dropPercent = 0.0; s.pacerDropPercent = 0.0; s.rttMs = 40; s.rttVarianceMs = 25;
+    a = analyzeConnection(s);
+    CHECK(a.bottleneck == Bottleneck::Jitter);
+    CHECK(a.mbps == 45);
+
+    // Small variance next to a long ping is normal
+    s.rttMs = 120; s.rttVarianceMs = 20;
+    a = analyzeConnection(s);
+    CHECK(a.bottleneck == Bottleneck::None);
+}
+
+static void testAutoBitrate()
+{
+    using vibelight::AutoBitrateController;
+    AutoBitrateController c(50);
+    unsigned long long t = 1000;
+
+    // Clean at the ceiling: nothing to do
+    CHECK(c.update(t += 5000, 0.0, false) == 0);
+
+    // Heavy loss: cut to 60% right away
+    CHECK(c.update(t += 5000, 5.0, false) == 30);
+    // Another heavy window inside the 8 s cooldown: wait
+    CHECK(c.update(t += 5000, 5.0, false) == 0);
+    // After the cooldown a heavy window cuts again
+    CHECK(c.update(t += 5000, 5.0, false) == 18);
+    // Never below a quarter of the ceiling (12.5 -> 13 after rounding)
+    for (int i = 0; i < 6; i++) c.update(t += 9000, 8.0, false);
+    CHECK(c.currentMbps() >= 12.5);
+    CHECK(c.currentMbps() <= 13.0);
+
+    // Clean for a while: climbs slowly, never above the ceiling
+    AutoBitrateController d(50);
+    t = 1000;
+    CHECK(d.update(t += 5000, 5.0, false) == 30);
+    // Holds for the 60 s after a cut even if clean
+    for (int i = 0; i < 10; i++) CHECK(d.update(t += 5000, 0.0, false) == 0);
+    // then raises in small steps
+    double raised = 0;
+    for (int i = 0; i < 40 && raised == 0; i++) raised = d.update(t += 5000, 0.0, false);
+    CHECK(raised > 30 && raised <= 34);
+    for (int i = 0; i < 400; i++) d.update(t += 5000, 0.0, false);
+    CHECK(d.currentMbps() == 50);
+
+    // One lossy window alone doesn't cut; two in a row do
+    AutoBitrateController e(50);
+    t = 1000;
+    CHECK(e.update(t += 5000, 2.0, false) == 0);
+    CHECK(e.update(t += 5000, 2.0, false) == 40);
+    // A lossy window followed by a clean one resets the streak
+    AutoBitrateController f(50);
+    t = 1000;
+    CHECK(f.update(t += 5000, 2.0, false) == 0);
+    CHECK(f.update(t += 5000, 0.0, false) == 0);
+    CHECK(f.update(t += 5000, 2.0, false) == 0);
+
+    // A decoder-bound stream is left alone
+    AutoBitrateController g(50);
+    t = 1000;
+    CHECK(g.update(t += 5000, 6.0, true) == 0);
+    CHECK(g.currentMbps() == 50);
+}
+
+static void testAutoBitrateAcknowledgment()
+{
+    using vibelight::AutoBitrateController;
+
+    // The host may apply a lower value than we requested. The next
+    // decision must be computed from the host's confirmed value.
+    AutoBitrateController clamped(50);
+    CHECK(clamped.update(6000, 5.0, false) == 30);
+    clamped.syncAppliedMbps(20);
+    CHECK(clamped.currentMbps() == 20);
+    CHECK(clamped.update(15000, 5.0, false) == 12.5);
+
+    // When the request fails, restore the previous confirmed bitrate so
+    // subsequent cuts don't compound a change that never happened.
+    AutoBitrateController rejected(50);
+    CHECK(rejected.update(6000, 5.0, false) == 30);
+    rejected.syncAppliedMbps(50);
+    CHECK(rejected.currentMbps() == 50);
+    CHECK(rejected.update(15000, 5.0, false) == 30);
+
+    // Bad or unexpectedly high reports must not corrupt the controller.
+    rejected.syncAppliedMbps(0);
+    CHECK(rejected.currentMbps() == 30);
+    rejected.syncAppliedMbps(100);
+    CHECK(rejected.currentMbps() == 50);
+}
+
+static void testBitrate()
+{
+    using vibelight::suggestBitrateMbps;
+
+    // Heavy loss: back off hard. 5% -> 60%
+    CHECK(suggestBitrateMbps(50, 5.0, 20, 50) == 30);
+    // Moderate loss: 80%
+    CHECK(suggestBitrateMbps(50, 1.5, 20, 50) == 40);
+    // The 1% and 3% boundaries belong to the stronger reduction
+    CHECK(suggestBitrateMbps(50, 1.0, 20, 50) == 40);
+    CHECK(suggestBitrateMbps(50, 3.0, 20, 50) == 30);
+    // Just under 1%: no reduction and not clean enough to raise
+    CHECK(suggestBitrateMbps(50, 0.9, 20, 50) == 50);
+
+    // Clean and saturated: raise by 25%
+    CHECK(suggestBitrateMbps(40, 0.0, 10, 40) == 50);
+    CHECK(suggestBitrateMbps(40, 0.2, 29, 33) == 50); // 33 >= 80% of 40
+    // Unknown round-trip time still counts as fine
+    CHECK(suggestBitrateMbps(40, 0.0, 0, 40) == 50);
+
+    // Clean but the stream isn't using its bitrate: leave alone
+    CHECK(suggestBitrateMbps(40, 0.0, 10, 20) == 40);
+    // Clean but slow round trip: leave alone
+    CHECK(suggestBitrateMbps(40, 0.0, 30, 40) == 40);
+    // Not quite clean: leave alone
+    CHECK(suggestBitrateMbps(40, 0.3, 10, 40) == 40);
+
+    // Raised value is capped at 150 Mbps
+    CHECK(suggestBitrateMbps(140, 0.0, 10, 140) == 150);
+    CHECK(suggestBitrateMbps(150, 0.0, 10, 150) == 150);
+
+    // Never below 5 Mbps
+    CHECK(suggestBitrateMbps(6, 10.0, 10, 6) == 5);
+    CHECK(suggestBitrateMbps(2, 0.0, 10, 0) == 5);
+
+    // Rounds to whole Mbps
+    CHECK(suggestBitrateMbps(25, 5.0, 10, 25) == 15);   // 15.0
+    CHECK(suggestBitrateMbps(33, 1.5, 10, 33) == 26);   // 26.4 -> 26
+    CHECK(suggestBitrateMbps(35, 1.5, 10, 35) == 28);   // 28.0
+}
+
+static void testHotkey()
+{
+    using vibelight::sanitizeMenuHotkey;
+
+    CHECK(sanitizeMenuHotkey("H") == 'H');
+    CHECK(sanitizeMenuHotkey("h") == 'H');
+    CHECK(sanitizeMenuHotkey("t") == 'T');
+    CHECK(sanitizeMenuHotkey("Y") == 'Y');
+
+    // Anything invalid falls back to H
+    CHECK(sanitizeMenuHotkey("") == 'H');
+    CHECK(sanitizeMenuHotkey("HH") == 'H');
+    CHECK(sanitizeMenuHotkey("1") == 'H');
+    CHECK(sanitizeMenuHotkey("!") == 'H');
+
+    // Letters already used by other actions are refused
+    const char* taken = "QZXSMCDVLEKU";
+    for (const char* p = taken; *p != '\0'; p++) {
+        CHECK(sanitizeMenuHotkey(std::string(1, *p)) == 'H');
+        CHECK(sanitizeMenuHotkey(std::string(1, (char)(*p - 'A' + 'a'))) == 'H');
+    }
+
+    // The offered letters and the taken letters never overlap, and together they are the alphabet
+    int offered = 0;
+    for (const char* p = vibelight::menuHotkeyChoices(); *p != '\0'; p++) {
+        offered++;
+        CHECK(std::string(taken).find(*p) == std::string::npos);
+    }
+    CHECK(offered + (int)std::string(taken).size() == 26);
+}
+
+static void testHostProfileBounds()
+{
+    using vibelight::HostProfile;
+    CHECK(HostProfile().valid());
+    CHECK((HostProfile{256, 8192, 10, 500, false}.valid()));
+    CHECK((HostProfile{8192, 256, 9999, 150000, true}.valid()));
+    CHECK(!(HostProfile{255, 1080, 60, 20000, false}.valid()));
+    CHECK(!(HostProfile{1920, 8193, 60, 20000, false}.valid()));
+    CHECK(!(HostProfile{1920, 1080, 0, 20000, false}.valid()));
+    CHECK(!(HostProfile{1920, 1080, 10000, 20000, false}.valid()));
+    CHECK(!(HostProfile{1920, 1080, 60, 499, false}.valid()));
+    CHECK(!(HostProfile{1920, 1080, 60, 150001, false}.valid()));
+}
+
+int main()
+{
+    testHostProfileBounds();
+    testKeys();
+    testIdleSessionGuard();
+    testBitrate();
+    testAutoBitrate();
+    testAutoBitrateAcknowledgment();
+    testAnalyzeConnection();
+    testHotkey();
+
+    if (g_failures == 0) {
+        std::printf("All logic tests passed\n");
+        return 0;
+    }
+    std::printf("%d check(s) failed\n", g_failures);
+    return 1;
+}

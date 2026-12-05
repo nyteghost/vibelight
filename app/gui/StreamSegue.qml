@@ -1,66 +1,46 @@
-import QtQuick 2.0
+import QtQuick 2.9
 import QtQuick.Controls 2.2
+import QtQuick.Window 2.2
 
-import AppModel 1.0
 import SdlGamepadKeyNavigation 1.0
+import StreamingPreferences 1.0
 import Session 1.0
 import SystemProperties 1.0
-import StreamingPreferences 1.0
-import "ConsoleStyle.js" as Style
 
 Item {
-    id: segue
-    property url artwork: ""
-    property AppModel artworkModel
-    property int appId
+    id: streamSegue
     property Session session
     property string appName
-    property string stageText: ""
+    property string stageText : reconnectAttempt > 0 ? qsTr("Connection lost. Reconnecting (attempt %1 of %2)...").arg(reconnectAttempt).arg(maxReconnectAttempts) :
+                                isResume ? qsTr("Resuming %1...").arg(appName) :
+                                           qsTr("Starting %1...").arg(appName)
     property bool isResume : false
     property bool quitAfter : false
-    property bool quitting: false
-    Keys.onPressed: function(event) {
-        if (dockVrrPending && (event.key === Qt.Key_Escape || event.key === Qt.Key_Back)) {
-            cancelDockPreflight()
-            event.accepted = true
-        } else {
-            event.accepted = quitting
-        }
-    }
-    property bool launchUiVisible: true
-    property bool spinnerReady: false
-    property bool dockVrrPending: false
-    property string disconnectHint: ""
-    property string launchWarningText: ""
-    readonly property string warningText: quitting ? "" : launchWarningText
+    property int reconnectAttempt : 0
+    // Bounded, gradually increasing delays provide a roughly 30-second
+    // recovery opportunity without repeatedly hammering a temporarily
+    // unavailable host. wantsReconnect() still vetoes intentional exits.
+    readonly property int maxReconnectAttempts : 5
+    property bool reconnectCancelled : false
+    readonly property bool canCancelReconnect : reconnectDelayTimer.running && !streamLoader.active
 
-    function cancelDockPreflight() {
-        if (!dockVrrPending) return
-        session.cancelDockVrrRecovery()
-        dockVrrPending = false
-        sessionFinished(0)
+    function cancelReconnect()
+    {
+        // Cancellation is limited to the wait before initialize()/start().
+        // Never interrupt a running session or send a host quit request here.
+        if (!canCancelReconnect) {
+            return
+        }
+        reconnectCancelled = true
+        reconnectDelayTimer.stop()
         sessionReadyForDeletion()
+        stackView.pop()
     }
 
-    function finishLaunchPreflight(overlayOff) {
-        if (!launchUiVisible || quitting || stackView.currentItem !== segue) return
-        if (overlayOff) {
-            const warning = qsTr("Steam Performance Overlay is off. VRR may not work because of Gamescope bugs. Set the overlay to level 1 or higher.")
-            console.warn(warning)
-            launchWarningText = launchWarningText ? launchWarningText + "\n\n" + warning : warning
-        }
-        startSessionTimer.interval = launchWarningText ? 3500 : 0
-        startSessionTimer.start()
-    }
-
-    ConsoleBackdrop { anchors.fill: parent; artwork: segue.artwork }
-
-    // The initial URL can be a placeholder while the library fetches the image.
-    Connections {
-        target: segue.artworkModel
-        function onArtworkAvailable(appId, image) {
-            if (appId === segue.appId) segue.artwork = image
-        }
+    Shortcut {
+        sequence: "Escape"
+        enabled: streamSegue.canCancelReconnect
+        onActivated: streamSegue.cancelReconnect()
     }
 
     function stageStarting(stage)
@@ -81,12 +61,11 @@ Item {
 
     function connectionStarted()
     {
-        startSessionTimer.stop()
-        launchWarningText = ""
-
         // Hide the UI contents so the user doesn't
         // see them briefly when we pop off the StackView
-        launchUiVisible = false
+        stageSpinner.visible = false
+        stageLabel.visible = false
+        hintText.visible = false
 
         // Hide the window now that streaming has begun
         window.visible = false
@@ -99,22 +78,64 @@ Item {
         console.error(text)
     }
 
+    function twoFactorNeeded(message)
+    {
+        twoFactorDialog.message = message
+        twoFactorDialog.open()
+    }
+
     function quitStarting()
     {
-        // The session owns this quit and will emit sessionFinished once.
-        quitting = true
-        stageText = qsTr("Quitting %1...").arg(appName)
-        launchUiVisible = true
+        // Avoid the push transition animation
+        var component = Qt.createComponent("QuitSegue.qml")
+        stackView.replace(stackView.currentItem, component.createObject(stackView, {"appName": appName}), StackView.Immediate)
+
+        // Show the Qt window again to show quit segue
         window.visible = true
+    }
+
+    function tryReconnect()
+    {
+        if (reconnectCancelled || quitAfter || reconnectAttempt >= maxReconnectAttempts || !session || !session.wantsReconnect()) {
+            return false
+        }
+
+        var next = session.createReconnectSession()
+        if (!next) {
+            return false
+        }
+
+        // Drop the error from the dropped stream, the new attempt reports its own
+        streamSegueErrorDialog.text = ""
+
+        // Show the Qt window again so the "Reconnecting" text is visible
+        window.visible = true
+        SdlGamepadKeyNavigation.enable()
+
+        var component = Qt.createComponent("StreamSegue.qml")
+        var segue = component.createObject(stackView, {
+                                               "appName": appName,
+                                               "session": next,
+                                               "isResume": true,
+                                               "reconnectAttempt": reconnectAttempt + 1
+                                           })
+        stackView.replace(stackView.currentItem, segue, StackView.Immediate)
+        return true
     }
 
     function sessionFinished(portTestResult)
     {
-        startSessionTimer.stop()
-        launchWarningText = ""
+        if (tryReconnect()) {
+            return
+        }
+
+        if (reconnectAttempt >= maxReconnectAttempts && session && session.wantsReconnect()) {
+            var exhausted = qsTr("Vibelight could not restore the connection after %1 attempts. Your session has ended; check the host and reconnect when it is available.").arg(maxReconnectAttempts)
+            streamSegueErrorDialog.text = streamSegueErrorDialog.text ? streamSegueErrorDialog.text + "\n\n" + exhausted : exhausted
+        }
 
         if (portTestResult !== 0 && portTestResult !== -1 && streamSegueErrorDialog.text) {
-            streamSegueErrorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.")
+            streamSegueErrorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Vibelight. Streaming over the Internet may not work while connected to this network.")
         }
 
         // Re-enable GUI gamepad usage now
@@ -153,13 +174,8 @@ Item {
     }
 
     StackView.onDeactivating: {
-        if (dockVrrPending && session) {
-            session.cancelDockVrrRecovery()
-            dockVrrPending = false
-        }
-        startSessionTimer.stop()
-        launchWarningText = ""
-
+        // A popped/replaced page must not launch a pending retry in the background.
+        reconnectDelayTimer.stop()
         // Show the toolbar again when popped off the stack
         toolBar.visible = true
 
@@ -176,7 +192,7 @@ Item {
         session.stageFailed.connect(stageFailed)
         session.connectionStarted.connect(connectionStarted)
         session.displayLaunchError.connect(displayLaunchError)
-        session.steamPerformanceOverlayChecked.connect(finishLaunchPreflight)
+        session.twoFactorNeeded.connect(twoFactorNeeded)
         session.quitStarting.connect(quitStarting)
         session.sessionFinished.connect(sessionFinished)
         session.readyForDeletion.connect(sessionReadyForDeletion)
@@ -185,37 +201,29 @@ Item {
         // since it may currently be using the SDL video subsystem
         SystemProperties.waitForAsyncLoad()
 
-        // Kick off the stream
-        spinnerTimer.start()
-        session.dockVrrChecked.connect(function(result) {
-            if (!dockVrrPending || stackView.currentItem !== segue) return
-            if (result === "skipped usb-access-denied") {
-                launchWarningText = qsTr("Moonlight could not access the BenQ dock. Check the current user's USB device permissions.")
-            } else if (result.indexOf("failed ") === 0 || result.indexOf("skipped ") === 0) {
-                launchWarningText = qsTr("Moonlight could not restore dock VRR. Check the dock connection and Moonlight log for details.")
-            }
-            dockVrrPending = false
-            stageText = ""
-            streamLoader.active = true
-        })
-        dockVrrPending = session.recoverDockVrr(window)
-        if (dockVrrPending) {
-            stageText = qsTr("Checking dock VRR…")
-        } else {
+        // Kick off the stream. When reconnecting, give the old session a
+        // moment to finish tearing down and the host time to notice the drop.
+        if (reconnectAttempt > 0) {
+            reconnectDelayTimer.start()
+        }
+        else {
             streamLoader.active = true
         }
     }
 
     Timer {
-        id: spinnerTimer
-
-        // Display the spinner appearance a bit to allow us to reach
-        // the code in Session.exec() that pumps the event loop.
-        // If we display it immediately, it will briefly hang in the
-        // middle of the animation on Windows, which looks very
-        // obviously broken.
-        interval: 100
-        onTriggered: segue.spinnerReady = true
+        id: reconnectDelayTimer
+        interval: Math.min(8000, 2000 * reconnectAttempt)
+        onTriggered: {
+            if (!reconnectCancelled && session) {
+                streamLoader.active = true
+            }
+        }
+        onRunningChanged: {
+            if (running) {
+                cancelReconnectButton.forceActiveFocus()
+            }
+        }
     }
 
     Timer {
@@ -238,10 +246,10 @@ Item {
 
         onLoaded: {
             // Set the hint text. We do this here rather than
-            // in the presentation itself to synchronize
+            // in the hintText control itself to synchronize
             // with Session.exec() which requires no concurrent
             // gamepad usage.
-            segue.disconnectHint = qsTr("Tip:") + " " + qsTr("Press %1 to disconnect your session").arg(SdlGamepadKeyNavigation.getConnectedGamepads() > 0 ?
+            hintText.text = qsTr("Tip:") + " " + qsTr("Press %1 to disconnect your session").arg(SdlGamepadKeyNavigation.getConnectedGamepads() > 0 ?
                                                   qsTr("Start+Select+L1+R1") : qsTr("Ctrl+Alt+Shift+Q"))
 
             // Stop GUI gamepad usage now
@@ -254,46 +262,128 @@ Item {
                 return;
             }
 
-            const warnings = session.launchWarnings
-            for (var i = 0; i < warnings.length; i++) {
-                console.warn(warnings[i])
+            // This spinner is shown only after session.initialize() has completed
+            // to prevent active animations from running during decoder probing,
+            // which causes re-entrant event loop livelocks with libdecor-gtk.
+            stageSpinner.visible = true
+
+            // Don't wait unless we have toasts to display
+            startSessionTimer.interval = 0
+
+            // Display the toasts together in a vertical centered arrangement
+            var yOffset = 0
+            for (var i = 0; i < session.launchWarnings.length; i++) {
+                var text = session.launchWarnings[i]
+                console.warn(text)
+
+                // Show the tooltip for 3 seconds
+                var toast = Qt.createQmlObject('import QtQuick.Controls 2.2; ToolTip {}', parent, '')
+                toast.timeout = 3000
+                toast.text = text
+                toast.y += yOffset
+                toast.visible = true
+
+                // Offset the next toast below the previous one
+                yOffset = toast.y + toast.padding + toast.height
+
+                // Allow an extra 500 ms for the tooltip's fade-out animation to finish
+                startSessionTimer.interval = toast.timeout + 500;
             }
 
-            if (warnings.length > 0) {
-                const clientWarningText = warnings.join("\n\n")
-                segue.launchWarningText = segue.launchWarningText ?
-                    segue.launchWarningText + "\n\n" + clientWarningText : clientWarningText
-            }
-            if (!StreamingPreferences.steamPerformanceOverlayWarning ||
-                    !session.checkSteamPerformanceOverlay(window)) {
-                finishLaunchPreflight(false)
-            }
+            // Start the timer to wait for toasts (or start the session immediately)
+            startSessionTimer.start()
         }
 
         sourceComponent: Item {}
     }
 
-    GameActionView {
-        anchors.fill: parent
-        visible: segue.launchUiVisible
-        appName: segue.appName
-        warningText: segue.warningText
-        artwork: segue.artwork
-        status: segue.stageText || (segue.isResume ? qsTr("Resuming…") : qsTr("Starting…"))
-        compactStatus: segue.stageText || (segue.isResume ? qsTr("Resuming %1...").arg(segue.appName) :
-                                                           qsTr("Starting %1...").arg(segue.appName))
-        disconnectHint: segue.quitting ? "" : segue.disconnectHint
-        showSpinner: segue.spinnerReady
+    Row {
+        id: statusRow
+        anchors.centerIn: parent
+        width: Math.min(680, Math.max(1, parent.width - 48))
+        spacing: 5
+
+        BusyIndicator {
+            id: stageSpinner
+            running: visible
+            visible: false
+        }
+
+        Label {
+            id: stageLabel
+            width: Math.max(1, parent.width - stageSpinner.width - parent.spacing)
+            height: Math.max(implicitHeight, stageSpinner.height)
+            text: stageText
+            font.pointSize: 20
+            verticalAlignment: Text.AlignVCenter
+
+            wrapMode: Text.Wrap
+        }
     }
 
     Button {
-        id: dockCancelButton
+        id: cancelReconnectButton
+        anchors.top: statusRow.bottom
+        anchors.topMargin: 24
         anchors.horizontalCenter: parent.horizontalCenter
+        visible: streamSegue.canCancelReconnect
+        text: qsTr("Cancel reconnect")
+        Accessible.description: qsTr("Stop retrying and return to your hosts. You can reconnect manually later.")
+        onClicked: streamSegue.cancelReconnect()
+    }
+
+    Label {
+        id: hintText
+        width: Math.max(1, parent.width - 48)
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: Style.px(36, window)
-        visible: segue.dockVrrPending && segue.spinnerReady
-        onVisibleChanged: if (visible) forceActiveFocus()
-        text: qsTr("Cancel")
-        onClicked: segue.cancelDockPreflight()
+        anchors.bottomMargin: 50
+        anchors.horizontalCenter: parent.horizontalCenter
+        font.pointSize: 18
+        verticalAlignment: Text.AlignVCenter
+
+        wrapMode: Text.Wrap
+    }
+
+    NavigableDialog {
+        id: twoFactorDialog
+        title: qsTr("Two-factor code")
+        property string message
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        closePolicy: Popup.CloseOnEscape
+
+        onOpened: {
+            codeField.text = ""
+            codeField.forceActiveFocus()
+        }
+        onAccepted: {
+            if (session) {
+                session.submitTwoFactorCode(codeField.text)
+            }
+        }
+        onRejected: {
+            if (session) {
+                session.cancelTwoFactor()
+            }
+        }
+
+        Column {
+            spacing: 12
+            width: 380
+
+            Label {
+                text: twoFactorDialog.message
+                wrapMode: Text.Wrap
+                width: parent.width
+            }
+
+            TextField {
+                id: codeField
+                width: parent.width
+                maximumLength: 12
+                inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                placeholderText: qsTr("123456")
+                onAccepted: twoFactorDialog.accept()
+            }
+        }
     }
 }

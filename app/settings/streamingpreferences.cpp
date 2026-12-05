@@ -3,6 +3,8 @@
 #include "utils.h"
 #include "streaming/vrrratepolicy.h"
 #include "diagnostics/diagnosticcapture.h"
+#include "hostprofilestore.h"
+#include <QMetaProperty>
 
 #include <QSettings>
 #include <QTranslator>
@@ -66,6 +68,8 @@
 #define SER_SHOWFRAMETIMEGRAPH "showframetimegraph"
 #define SER_SWAPMOUSEBUTTONS "swapmousebuttons"
 #define SER_MUTEONFOCUSLOSS "muteonfocusloss"
+#define SER_AUTORECONNECT "autoreconnect"
+#define SER_CTRLALTRELEASEMOUSE "ctrlaltreleasemouse"
 #define SER_BACKGROUNDGAMEPAD "backgroundgamepad"
 #define SER_REVERSESCROLL "reversescroll"
 #define SER_SWAPFACEBUTTONS "swapfacebuttons"
@@ -136,6 +140,8 @@ StreamingPreferences* StreamingPreferences::get(QQmlEngine *qmlEngine)
 void StreamingPreferences::reload()
 {
     QSettings settings;
+    m_SessionBitratePolicy.locked = settings.value("vibelight/bitrateLocked", false).toBool();
+    m_SessionBitratePolicy.requested = settings.value("vibelight/autoBitrate", false).toBool();
 
     int defaultVer = settings.value(SER_DEFAULTVER, 0).toInt();
 
@@ -153,8 +159,8 @@ void StreamingPreferences::reload()
     }
 #endif
 
-    width = settings.value(SER_WIDTH, 1280).toInt();
-    height = settings.value(SER_HEIGHT, 720).toInt();
+    width = settings.value(SER_WIDTH, 1920).toInt();
+    height = settings.value(SER_HEIGHT, 1080).toInt();
     fps = settings.value(SER_FPS, 60).toInt();
     fpsPreset = static_cast<FpsPreset>(settings.value("fpspreset", LegacyFpsPreset).toInt());
     customFps = settings.value("customfps", false).toBool();
@@ -253,6 +259,8 @@ void StreamingPreferences::reload()
     pyroWavePaceMbps = settings.value(SER_PYROWAVEPACE, 0).toInt();
     swapMouseButtons = settings.value(SER_SWAPMOUSEBUTTONS, false).toBool();
     muteOnFocusLoss = settings.value(SER_MUTEONFOCUSLOSS, false).toBool();
+    autoReconnect = settings.value(SER_AUTORECONNECT, true).toBool();
+    ctrlAltReleaseMouse = settings.value(SER_CTRLALTRELEASEMOUSE, true).toBool();
     backgroundGamepad = settings.value(SER_BACKGROUNDGAMEPAD, false).toBool();
     reverseScrollDirection = settings.value(SER_REVERSESCROLL, false).toBool();
     swapFaceButtons = settings.value(SER_SWAPFACEBUTTONS, false).toBool();
@@ -457,8 +465,53 @@ void StreamingPreferences::setBenqGr10VrrRestart(bool enabled)
     }
 }
 
+StreamingPreferences* StreamingPreferences::cloneForSession() const
+{
+    auto snapshot = new StreamingPreferences(nullptr);
+    const auto meta = metaObject();
+    for (int i = meta->propertyOffset(); i < meta->propertyCount(); ++i) {
+        const auto property = meta->property(i);
+        if (property.isReadable() && property.isWritable()) {
+            property.write(snapshot, property.read(this));
+        }
+    }
+    // These are the only non-Q_PROPERTY preference values.
+    snapshot->packetSize = packetSize;
+    snapshot->recommendedFullScreenMode = recommendedFullScreenMode;
+    snapshot->savedBelowRefresh = savedBelowRefresh;
+    // Copy the whole VRR timing set directly so per-field setter clamping cannot
+    // change what the session uses.
+    snapshot->m_VrrTimingOptions = m_VrrTimingOptions;
+    snapshot->m_SessionBitratePolicy = m_SessionBitratePolicy;
+    snapshot->m_SessionBitratePolicy.locked = m_IsSessionSnapshot ? m_SessionBitratePolicy.locked :
+        QSettings().value("vibelight/bitrateLocked", false).toBool();
+    snapshot->m_IsSessionSnapshot = true;
+    return snapshot;
+}
+
+StreamingPreferences* StreamingPreferences::forHost(const QString& uuid) const
+{
+    auto snapshot = cloneForSession();
+    QSettings settings;
+    const auto stored = vibelight::readHostProfile(settings, uuid);
+    snapshot->m_SessionBitratePolicy = vibelight::resolveBitratePolicy(
+        settings.value("vibelight/autoBitrate", false).toBool(),
+        snapshot->m_SessionBitratePolicy.locked,
+        settings.value("vibelight/hostBitrateLock/" + uuid.toUtf8().toHex(), false).toBool(),
+        stored.valid, stored.profile.adaptiveBitrate);
+    if (stored.valid) {
+        snapshot->width = stored.profile.width;
+        snapshot->height = stored.profile.height;
+        snapshot->fps = stored.profile.fps;
+        snapshot->bitrateKbps = stored.profile.bitrateKbps;
+        snapshot->autoAdjustBitrate = false; // A profile bitrate is an explicit ceiling.
+    }
+    return snapshot;
+}
+
 void StreamingPreferences::save()
 {
+    if (m_IsSessionSnapshot) return; // Session fallbacks must never overwrite global defaults.
     QSettings settings;
 
     settings.setValue(SER_WIDTH, width);
@@ -520,6 +573,8 @@ void StreamingPreferences::save()
     settings.setValue(SER_DEFAULTVER, CURRENT_DEFAULT_VER);
     settings.setValue(SER_SWAPMOUSEBUTTONS, swapMouseButtons);
     settings.setValue(SER_MUTEONFOCUSLOSS, muteOnFocusLoss);
+    settings.setValue(SER_AUTORECONNECT, autoReconnect);
+    settings.setValue(SER_CTRLALTRELEASEMOUSE, ctrlAltReleaseMouse);
     settings.setValue(SER_BACKGROUNDGAMEPAD, backgroundGamepad);
     settings.setValue(SER_REVERSESCROLL, reverseScrollDirection);
     settings.setValue(SER_SWAPFACEBUTTONS, swapFaceButtons);

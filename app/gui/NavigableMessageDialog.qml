@@ -1,18 +1,9 @@
 import QtQuick 2.0
-import QtQuick.Controls 2.5
+import QtQuick.Controls 2.2
 import QtQuick.Layouts 1.2
-import QtQuick.Window 2.2
-import "ConsoleStyle.js" as Style
 
 NavigableDialog {
     id: dialog
-    tabNavigation: false
-
-    property int preferredMessageWidth: 496
-    readonly property real overlayWidth: Overlay.overlay ? Overlay.overlay.width : 800
-    readonly property real overlayHeight: Overlay.overlay ? Overlay.overlay.height : 720
-    width: Math.min(Style.px(preferredMessageWidth, hostWindow) + leftPadding + rightPadding,
-                    overlayWidth - Style.px(32, hostWindow))
 
     property alias text: dialogLabel.dialogText
     property alias showSpinner: dialogSpinner.visible
@@ -21,38 +12,16 @@ NavigableDialog {
     property string helpText
     property string helpUrl : "https://github.com/moonlight-stream/moonlight-docs/wiki/Troubleshooting"
     property string helpTextSeparator : " "
-    property string acceptText: ""
-    property string rejectText: ""
-    property int initialFocusButton: Dialog.NoButton
-
-    onAboutToShow: {
-        if (acceptText.length) {
-            var accept = dialogButtonBox.standardButton(Dialog.Yes) || dialogButtonBox.standardButton(Dialog.Ok)
-            if (accept) accept.text = acceptText
-        }
-        if (rejectText.length) {
-            var reject = dialogButtonBox.standardButton(Dialog.No) || dialogButtonBox.standardButton(Dialog.Cancel)
-            if (reject) reject.text = rejectText
-        }
-    }
 
     onOpened: {
-        // Button ordering varies by platform, so select an explicit button
-        // when the dialog has a preferred action.
-        var focusButton = initialFocusButton !== Dialog.NoButton ?
-                    dialogButtonBox.standardButton(initialFocusButton) : null
-        if (!focusButton && (standardButtons & Dialog.No)) focusButton = dialogButtonBox.standardButton(Dialog.No)
-        if (!focusButton && (standardButtons & Dialog.Cancel)) focusButton = dialogButtonBox.standardButton(Dialog.Cancel)
-        if (!focusButton && dialogButtonBox.count > 0) {
-            focusButton = dialogButtonBox.itemAt(dialogButtonBox.count - 1)
-        }
-        if (focusButton) {
-            focusButton.forceActiveFocus(Qt.TabFocusReason)
+        // Force keyboard focus on the label so keyboard navigation works
+        if (dialogButtonBox.count > 0) {
+            dialogButtonBox.itemAt(dialogButtonBox.count - 1).forceActiveFocus(Qt.TabFocus)
         }
     }
 
-    contentItem: RowLayout {
-        spacing: Style.px(24, dialog.hostWindow)
+    RowLayout {
+        spacing: 10
 
         BusyIndicator {
             id: dialogSpinner
@@ -70,54 +39,35 @@ NavigableDialog {
                 width: 50
                 height: 50
             }
-            visible: false
+            visible: !showSpinner
         }
 
-        ScrollView {
-            id: messageScroll
-            objectName: "messageScroll"
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            Layout.preferredHeight: Math.min(dialogLabel.implicitHeight, Math.max(0,
-                dialog.overlayHeight - Style.px(48, dialog.hostWindow) -
-                dialog.implicitHeaderHeight - dialog.implicitFooterHeight - dialog.topPadding - dialog.bottomPadding))
-            clip: true
-            // A fixed gutter keeps line wrapping stable when the scroll bar appears.
-            rightPadding: Style.px(16, dialog.hostWindow)
-            contentWidth: availableWidth
-            contentHeight: dialogLabel.implicitHeight
-            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        Label {
+            property string dialogText
 
-            ConsoleText {
-                property string dialogText
-                id: dialogLabel
-                objectName: "dialogMessage"
-                width: messageScroll.availableWidth
-                lineHeight: 1.2
-                text: dialogText + ((helpText && (standardButtons & Dialog.Help)) ? (helpTextSeparator + helpText) : "")
-                wrapMode: Text.Wrap
-                activeFocusOnTab: implicitHeight > messageScroll.height
-                Keys.onUpPressed: messageScroll.ScrollBar.vertical.decrease()
-                Keys.onDownPressed: messageScroll.ScrollBar.vertical.increase()
-            }
+            id: dialogLabel
+            text: dialogText + ((helpText && (standardButtons & Dialog.Help)) ? (helpTextSeparator + helpText) : "")
+            wrapMode: Text.Wrap
+            elide: Label.ElideRight
+
+            // Cap the width so the dialog doesn't grow horizontally forever. This
+            // will cause word wrap to kick in.
+            Layout.maximumWidth: 400
+            Layout.maximumHeight: 400
         }
     }
 
     footer: DialogButtonBox {
         id: dialogButtonBox
         standardButtons: dialog.standardButtons
-        spacing: Style.px(12, dialog.hostWindow)
-        padding: Style.px(32, dialog.hostWindow)
-        topPadding: 0
-        bottomPadding: Style.px(32, dialog.hostWindow)
-        background: Item { }
 
-        delegate: ConsoleButton {
+        delegate: Button {
+            flat: true
 
+            Keys.onReturnPressed: clicked()
+            Keys.onEnterPressed: clicked()
             Keys.onRightPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocus)
             Keys.onLeftPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.TabFocus)
-            Keys.onUpPressed: messageScroll.ScrollBar.vertical.decrease()
-            Keys.onDownPressed: messageScroll.ScrollBar.vertical.increase()
         }
 
         onHelpRequested: {

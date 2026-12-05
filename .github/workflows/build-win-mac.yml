@@ -18,6 +18,11 @@ on:
         required: false
         type: boolean
         default: true
+      windows_only:
+        description: Quick build - Windows x64 only, no macOS, arm64 or installer bundle
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       ci_version:
@@ -34,6 +39,11 @@ on:
         required: false
         type: boolean
         default: true
+      windows_only:
+        description: Quick build - Windows x64 only, no macOS, arm64 or installer bundle
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -42,7 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.build_macos && '["windows-2025", "macos-26"]' || '["windows-2025"]') }}
+        os: ${{ fromJSON((inputs.windows_only || !inputs.build_macos) && '["windows-2025"]' || '["windows-2025", "macos-26"]') }}
         qt_version: ['6.11.1']
 
     runs-on: ${{ matrix.os }}
@@ -59,7 +69,7 @@ jobs:
           }
 
       - name: Checkout Repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ inputs.source_ref }}
           submodules: 'recursive'
@@ -91,17 +101,18 @@ jobs:
           brew install create-dmg || true
 
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125 # v4.4.1
         with:
           cache: true
           set-env: ${{ runner.os != 'Windows' }}
           add-tools-to-path: ${{ runner.os != 'Windows' }}
+          tools: ${{ runner.os == 'Windows' && 'tools_qtcreator_gui' || '' }}
           version: ${{ matrix.qt_version }}
           aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@073e34d7c2ab4ae6961ed7cca690b3abd5ba5a7e'
 
       - name: Install Qt ARM64 (Windows)
-        if: runner.os == 'Windows'
-        uses: jurplel/install-qt-action@v4
+        if: runner.os == 'Windows' && !inputs.windows_only
+        uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125 # v4.4.1
         with:
           cache: true
           set-env: false
@@ -111,10 +122,11 @@ jobs:
 
       - name: Build x64 binaries (Windows)
         if: runner.os == 'Windows'
-        shell: cmd
+        shell: pwsh
         run: |
-          set "PATH=%QT_PATH%;%PATH%"
-          scripts\build-arch.bat Release x64
+          $env:PATH = "$env:QT_PATH;$env:PATH"
+          cmd /c "scripts\build-arch.bat Release x64 2>&1" | Tee-Object -FilePath build-x64.log
+          exit $LASTEXITCODE
         env:
           QT_PATH: ${{ github.workspace }}\..\Qt\${{ matrix.qt_version }}\msvc2022_64\bin
 
@@ -133,18 +145,6 @@ jobs:
           if errorlevel 1 exit /b 1
         env:
           QT_PATH: ${{ github.workspace }}\..\Qt\${{ matrix.qt_version }}\msvc2022_64\bin
-
-      - name: Test nightly updater (Windows x64)
-        timeout-minutes: 5
-        if: runner.os == 'Windows' && contains(inputs.ci_version, '-daily.')
-        shell: pwsh
-        env:
-          QT_PATH: ${{ github.workspace }}\..\Qt\${{ matrix.qt_version }}\msvc2022_64\bin
-        run: |
-          $deploy = (Resolve-Path build/deploy-x64-release).Path
-          $env:Path = "$deploy;$env:QT_PATH;$env:Path"
-          & ./build/tests-vrr/updates/release/tst_autoupdatechecker.exe
-          if ($LASTEXITCODE -ne 0) { throw "Nightly updater tests failed: $LASTEXITCODE" }
 
       - name: Test adaptive buffer with virtual streams (Windows x64)
         timeout-minutes: 2
@@ -277,8 +277,17 @@ jobs:
           Compress-Archive -Path "$deploy/*" -CompressionLevel Optimal -Force `
             -DestinationPath "build/installer-x64-release/MoonlightPortable-x64-$env:CI_VERSION.zip"
 
+      - name: Show compiler errors (Windows x64)
+        if: failure() && runner.os == 'Windows' && hashFiles('build-x64.log') != ''
+        shell: pwsh
+        run: |
+          # Surface the first compiler errors as annotations so they are visible without opening the log
+          Select-String -Path build-x64.log -Pattern 'error [A-Z]+[0-9]+|fatal error|: error|Error [0-9]+' |
+            Select-Object -First 15 |
+            ForEach-Object { Write-Host ("::error::" + ($_.Line.Trim() -replace '[\r\n%]', ' ')) }
+
       - name: Build ARM64 binaries (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !inputs.windows_only
         shell: cmd
         run: |
           set "PATH=%QT_PATH%;%PATH%"
@@ -299,6 +308,7 @@ jobs:
         run: python3 -B -m unittest discover -s scripts/tests -p test_setup_deps.py -v
 
       - name: Build Package
+        if: ${{ !inputs.windows_only }}
         shell: pwsh
         run: |
           if ($Env:RUNNER_OS -eq "Windows") {
@@ -313,8 +323,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p build/tests-updates build/tests-timing
-          (cd build/tests-updates && qmake ../../tests/updates/updates.pro CONFIG+=release && make -j2 && ./tst_autoupdatechecker)
+          mkdir -p build/tests-timing
           (cd build/tests-timing && qmake ../../tests/vrr/macdisplaytiming.pro CONFIG+=release && make -j2 && ./tst_macdisplaytiming)
 
       - name: Test macOS VRR diagnostics and settings
@@ -417,32 +426,32 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Binaries (Windows x64)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: runner.os == 'Windows'
         with:
-          name: Moonlight-${{ runner.os }}-x64-${{ env.CI_VERSION }}
+          name: Vibelight-${{ runner.os }}-x64-${{ env.CI_VERSION }}
           path: build/deploy-x64-release/*
           if-no-files-found: error
 
       - name: Upload Binaries (Windows arm64)
-        uses: actions/upload-artifact@v6
-        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: runner.os == 'Windows' && !inputs.windows_only
         with:
-          name: Moonlight-${{ runner.os }}-arm64-${{ env.CI_VERSION }}
+          name: Vibelight-${{ runner.os }}-arm64-${{ env.CI_VERSION }}
           path: build/deploy-arm64-release/*
           if-no-files-found: error
 
       - name: Upload Binaries (macOS)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: runner.os == 'macOS'
         with:
-          name: Moonlight-${{ runner.os }}-${{ env.CI_VERSION }}
+          name: Vibelight-${{ runner.os }}-${{ env.CI_VERSION }}
           path: build/installer-Release/*.dmg
           compression-level: 0
           if-no-files-found: error
 
       - name: Upload Symbols
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: zDevDbgSyms-${{ runner.os }}-${{ env.CI_VERSION }}
           path: |

@@ -14,6 +14,8 @@
 #include <QUrl>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <atomic>
+#include <QJsonObject>
 
 class NvComputer;
 
@@ -193,7 +195,48 @@ public:
              bool persistGameControllersOnDisconnect,
              bool clientVrrRequested,
              QString& rtspSessionUrl,
-             LaunchWarning::Warning& launchWarning);
+             LaunchWarning::Warning& launchWarning,
+             const QString& twoFactorCode = QString(),
+             const QString& monitorId = QString());
+
+    // Host-selection preflight (paired Vibebeam only). 200 verified, 470 needed,
+    // 471 invalid, 472 locked, 473 unavailable; 0 for transport/other errors.
+    // Must run on a worker thread; never stores the authenticator code.
+    int checkHostTwoFactor(const QString& code, QString& error);
+
+    // Clipboard sync with Apollo-style hosts such as Vibepollo (text only). Both return false and
+    // fill in a short explanation when the host refuses or can't be reached.
+    bool
+    getClipboardText(QString& text, QString& error);
+
+    bool
+    setClipboardText(const QString& text, QString& error);
+
+    // Changes the video bitrate of the running stream (Apollo-style hosts such as Vibebeam). Fills
+    // in the bitrate the host actually applied (it may clamp), or a short explanation on failure.
+    // Blocks for up to a few seconds, so call it from a worker thread.
+    bool
+    setRuntimeBitrate(int bitrateKbps, int& appliedKbps, QString& error);
+
+    // Lists the monitors this host lets a client choose (Vibebeam hosts). ids[i] goes with names[i].
+    // Blocks for up to a few seconds, so call it from a worker thread.
+    bool
+    getMonitors(QStringList& ids, QStringList& names, QString& error);
+
+    // Sends one local file to the host's receive folder (Apollo-style hosts such as Vibebeam with
+    // the "Upload files" permission). Blocks until the transfer ends, so call it from a worker
+    // thread. Fills in the name the host saved it under, or a short explanation on failure.
+    bool
+    uploadFile(const QString& localPath, QString& savedName, QString& error,
+               std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,
+               qint64 hostMaxBytes = 0);
+
+    // Download the newest file from the host's explicitly shared receive
+    // folder (requires the host's Download files permission). Call on a worker.
+    bool downloadNewestHostFile(QString& savedPath, QString& error);
+    bool getHostFileList(QStringList& names, QString& error);
+    bool downloadHostFile(const QString& name, QString& savedPath, QString& error,
+                          std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr);
 
     QVector<NvApp>
     getAppList();
@@ -204,6 +247,8 @@ public:
     static
     QVector<NvDisplayMode>
     getDisplayModeList(QString serverInfo);
+
+    QJsonObject streamingCheck();
 
     QUrl m_BaseUrlHttp;
     QUrl m_BaseUrlHttps;
@@ -220,7 +265,11 @@ private:
                    const std::function<QString(QNetworkReply*)>& receiveHeaders = {},
                    bool powerAction = false,
                    QNetworkAccessManager::Operation operation = QNetworkAccessManager::GetOperation,
-                   QSslCertificate pairedServerCert = QSslCertificate());
+                   QSslCertificate pairedServerCert = QSslCertificate(),
+                   qint64 maxResponseBytes = 0);
+
+    bool
+    clipboardRequest(bool post, const QByteArray& body, QByteArray& response, QString& error);
 
     NvAddress m_Address;
     QNetworkAccessManager* m_Nam;

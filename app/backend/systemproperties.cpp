@@ -1,3 +1,5 @@
+#include "streaming/networktestrequest.h"
+#include "settings/mousecapturestore.h"
 #include "systemproperties.h"
 #include "utils.h"
 
@@ -5,7 +7,21 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QClipboard>
+#include <QStringList>
 #include <QLibraryInfo>
+#include <QSettings>
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QSysInfo>
+#include <QUrl>
+#include <QUrlQuery>
+
+#include "path.h"
 
 #ifdef Q_OS_LINUX
 #include "streaming/gr10recovery.h"
@@ -18,6 +34,7 @@
 #ifdef Q_OS_DARWIN
 #include "streaming/video/ffmpeg-renderers/macdisplaytiming.h"
 #endif
+#include "streaming/vibelight_logic.h"
 
 #ifdef Q_OS_WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -96,6 +113,11 @@ bool SystemProperties::supportsSteamPerformanceOverlayWarning()
 SystemProperties::SystemProperties()
 {
     versionString = QString(VERSION_STR);
+#ifdef BUILD_COMMIT
+    buildString = QString("%1 (%2)").arg(VERSION_STR, BUILD_COMMIT);
+#else
+    buildString = versionString;
+#endif
     hasDesktopEnvironment = WMUtils::isRunningDesktopEnvironment();
     isRunningWayland = WMUtils::isRunningWayland();
     isRunningXWayland = isRunningWayland && QGuiApplication::platformName() == "xcb";
@@ -344,4 +366,311 @@ void SystemProperties::refreshDisplays()
     }
 
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
+
+// The warnings, errors and feature lines (clipboard, file drop) from the newest log, newest last.
+static QString recentProblemLines(int maxLines)
+{
+    QDir logDir(Path::getLogDir());
+    QFileInfoList logs = logDir.entryInfoList(QStringList("Moonlight-*.log"), QDir::Files, QDir::Time);
+    if (logs.isEmpty()) {
+        return QString();
+    }
+
+    QFile log(logs.first().absoluteFilePath());
+    if (!log.open(QIODevice::ReadOnly)) {
+        return QString();
+    }
+    const qint64 maxBytes = 1024 * 1024;
+    if (log.size() > maxBytes) {
+        log.seek(log.size() - maxBytes);
+        log.readLine();
+    }
+
+    QStringList matches;
+    while (!log.atEnd()) {
+        const QString line = QString::fromUtf8(log.readLine()).trimmed();
+        if (line.contains("[clipboard]") || line.contains("[file]") ||
+                line.contains("warn", Qt::CaseInsensitive) || line.contains("error", Qt::CaseInsensitive) ||
+                line.contains("fail", Qt::CaseInsensitive)) {
+            matches << line;
+            if (matches.size() > maxLines) {
+                matches.removeFirst();
+            }
+        }
+    }
+    return matches.join('\n');
+}
+
+bool SystemProperties::copyRecentProblems()
+{
+    const QString text = "Vibelight " + buildString + " on " + QSysInfo::prettyProductName() + "\n" + recentProblemLines(80);
+    QGuiApplication::clipboard()->setText(text);
+    return true;
+}
+
+QString SystemProperties::saveDiagnostics()
+{
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (dir.isEmpty()) {
+        dir = QDir::homePath();
+    }
+    QDir().mkpath(dir);
+
+    QString path = QDir(dir).filePath(
+        QString("Vibelight-diagnostics-%1.txt").arg(QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss")));
+    QFile out(path);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        return QString();
+    }
+
+    QTextStream stream(&out);
+    stream << "Vibelight diagnostics\n";
+    stream << "Created: " << QDateTime::currentDateTime().toString(Qt::ISODate) << "\n\n";
+    stream << "Version: " << buildString << "\n";
+    stream << "Qt runtime: " << qVersion() << "\n";
+    stream << "OS: " << QSysInfo::prettyProductName() << " (kernel " << QSysInfo::kernelVersion() << ")\n";
+    stream << "CPU architecture: " << QSysInfo::currentCpuArchitecture() << " (native: " << friendlyNativeArchName << ")\n";
+    stream << "Running under WOW64: " << (isWow64 ? "yes" : "no") << "\n";
+    stream << "Portable mode: " << (QFile::exists(QDir::currentPath() + "/portable.dat") ? "yes" : "no") << "\n";
+    stream << "Wayland: " << (isRunningWayland ? "yes" : "no") << "\n";
+    stream << "Hardware acceleration: " << (hasHardwareAcceleration ? "yes" : "no") << "\n";
+    stream << "HDR supported: " << (supportsHdr ? "yes" : "no") << "\n";
+    stream << "Maximum resolution: " << maximumResolution.width() << "x" << maximumResolution.height() << "\n";
+    stream << "Unmapped gamepads: " << (unmappedGamepads.isEmpty() ? QString("none") : unmappedGamepads) << "\n";
+
+    // Vibelight settings (keys and values only, nothing secret is stored under these)
+    stream << "\n---- Vibelight settings ----\n";
+    {
+        QSettings settings;
+        settings.beginGroup("vibelight");
+        const QStringList keys = settings.allKeys();
+        for (const QString& key : keys) {
+            stream << key << " = " << settings.value(key).toString() << "\n";
+        }
+        settings.endGroup();
+    }
+
+    stream << "\n---- Recent problems (warnings, errors, clipboard and file lines) ----\n";
+    stream << recentProblemLines(80) << "\n";
+
+    // The newest log is the one for this run. Only the end is included to keep the file small.
+    QDir logDir(Path::getLogDir());
+    QFileInfoList logs = logDir.entryInfoList(QStringList("Moonlight-*.log"), QDir::Files, QDir::Time);
+    stream << "\n---- Latest log: " << (logs.isEmpty() ? QString("none found") : logs.first().fileName()) << " ----\n";
+    if (!logs.isEmpty()) {
+        QFile log(logs.first().absoluteFilePath());
+        if (log.open(QIODevice::ReadOnly)) {
+            const qint64 maxBytes = 512 * 1024;
+            if (log.size() > maxBytes) {
+                log.seek(log.size() - maxBytes);
+                log.readLine(); // drop the partial first line
+                stream << "[... earlier output omitted ...]\n";
+            }
+            stream << QString::fromUtf8(log.readAll());
+        }
+    }
+
+    stream.flush();
+    out.close();
+
+    QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+    return QDir::toNativeSeparators(path);
+}
+
+void SystemProperties::openLogFolder()
+{
+    QDesktopServices::openUrl(QUrl::fromLocalFile(Path::getLogDir()));
+}
+
+QString SystemProperties::whatsNewText()
+{
+    QFile file(":/whatsnew.txt");
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return QString();
+    }
+    return QString::fromUtf8(file.readAll()).trimmed();
+}
+
+QStringList SystemProperties::shortcutMenuHotkeyChoices()
+{
+    QStringList choices;
+    for (const char* p = vibelight::menuHotkeyChoices(); *p != '\0'; p++) {
+        choices << QString(QChar(*p));
+    }
+    return choices;
+}
+
+QString SystemProperties::shortcutMenuHotkey()
+{
+    QSettings settings;
+    return QString(QChar(vibelight::sanitizeMenuHotkey(
+                             settings.value("vibelight/menuHotkey", "H").toString().toStdString())));
+}
+
+void SystemProperties::setShortcutMenuHotkey(const QString& letter)
+{
+    QSettings settings;
+    settings.setValue("vibelight/menuHotkey",
+                      QString(QChar(vibelight::sanitizeMenuHotkey(letter.toStdString()))));
+}
+
+bool SystemProperties::shortcutMenuAutoHide()
+{
+    return QSettings().value("vibelight/menuAutoHide", true).toBool();
+}
+
+void SystemProperties::setShortcutMenuAutoHide(bool hide)
+{
+    QSettings().setValue("vibelight/menuAutoHide", hide);
+}
+
+bool SystemProperties::clipboardAutoSync()
+{
+    return QSettings().value("vibelight/clipboardAutoSync", false).toBool();
+}
+
+bool SystemProperties::keepMouseUnlocked()
+{
+    QSettings settings;
+    return vibelight::readKeepMouseUnlocked(settings);
+}
+
+void SystemProperties::setKeepMouseUnlocked(bool enabled)
+{
+    QSettings settings;
+    vibelight::saveKeepMouseUnlocked(settings, enabled);
+}
+
+void SystemProperties::setClipboardAutoSync(bool enabled)
+{
+    QSettings().setValue("vibelight/clipboardAutoSync", enabled);
+}
+
+bool SystemProperties::bitrateLocked()
+{
+    return QSettings().value("vibelight/bitrateLocked", false).toBool();
+}
+
+void SystemProperties::setBitrateLocked(bool locked)
+{
+    QSettings().setValue("vibelight/bitrateLocked", locked);
+}
+
+bool SystemProperties::autoBitrate()
+{
+    return QSettings().value("vibelight/autoBitrate", false).toBool();
+}
+
+void SystemProperties::setAutoBitrate(bool enabled)
+{
+    QSettings().setValue("vibelight/autoBitrate", enabled);
+}
+
+int SystemProperties::autoBitrateNotificationPosition()
+{
+    return QSettings().value("vibelight/autoBitrateNotificationPosition", 0).toInt() == 1 ? 1 : 0;
+}
+
+void SystemProperties::setAutoBitrateNotificationPosition(int position)
+{
+    QSettings().setValue("vibelight/autoBitrateNotificationPosition", position == 1 ? 1 : 0);
+}
+
+bool SystemProperties::idleDisconnectEnabled()
+{
+    return QSettings().value("vibelight/idleDisconnectEnabled", true).toBool();
+}
+
+void SystemProperties::setIdleDisconnectEnabled(bool enabled)
+{
+    QSettings().setValue("vibelight/idleDisconnectEnabled", enabled);
+}
+
+QString SystemProperties::downloadFolder()
+{
+    const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    const QString fallback = QDir(downloads.isEmpty() ? QDir::homePath() + "/Downloads" : downloads)
+                                 .filePath("Vibelight");
+    const QString configured = QSettings().value("vibelight/downloadFolder").toString();
+    return configured.isEmpty() ? fallback : configured;
+}
+
+bool SystemProperties::setDownloadFolder(const QString& folder)
+{
+    const QString clean = QDir::cleanPath(folder.trimmed());
+    if (clean.isEmpty() || !QDir::isAbsolutePath(clean) ||
+        !QDir().mkpath(clean) || !QFileInfo(clean).isWritable()) {
+        return false;
+    }
+    QSettings().setValue("vibelight/downloadFolder", clean);
+    return true;
+}
+
+bool SystemProperties::openDownloadFolder()
+{
+    const QString folder = downloadFolder();
+    return QDir().mkpath(folder) && QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+}
+
+QString SystemProperties::problemReportUrl()
+{
+    QString body;
+    body += "**What happened?**\n\n\n";
+    body += "**What did you expect to happen?**\n\n\n";
+    body += "**Steps to reproduce**\n\n\n";
+    body += "---\n";
+    body += "Please drag the diagnostics file Vibelight just saved into this issue.\n\n";
+    body += "- Version: " + buildString + "\n";
+    body += "- OS: " + QSysInfo::prettyProductName() + "\n";
+    body += "- CPU architecture: " + QSysInfo::currentCpuArchitecture() + "\n";
+    body += QString("- Hardware acceleration: %1\n").arg(hasHardwareAcceleration ? "yes" : "no");
+    body += QString("- Portable mode: %1\n").arg(QFile::exists(QDir::currentPath() + "/portable.dat") ? "yes" : "no");
+
+    QUrl url("https://github.com/nyteghost/vibelight/issues/new");
+    QUrlQuery query;
+    query.addQueryItem("title", "Problem: ");
+    query.addQueryItem("body", body);
+    url.setQuery(query);
+    return url.toString(QUrl::FullyEncoded);
+}
+
+QString SystemProperties::differencesText()
+{
+    QFile file(":/differences.txt");
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return QString();
+    }
+    return QString::fromUtf8(file.readAll()).trimmed();
+}
+
+bool SystemProperties::shouldShowWhatsNew()
+{
+    if (whatsNewText().isEmpty()) {
+        return false;
+    }
+    QSettings settings;
+    return settings.value("vibelight/lastSeenVersion").toString() != versionString;
+}
+
+void SystemProperties::markWhatsNewSeen()
+{
+    QSettings settings;
+    settings.setValue("vibelight/lastSeenVersion", versionString);
+}
+
+int SystemProperties::suggestedBitrateKbps()
+{
+    QSettings settings;
+    return settings.value("vibelight/suggestedBitrateKbps", 0).toInt();
+}
+
+bool SystemProperties::networkTestQueued()
+{
+    return vibelight::networkTestQueued();
+}
+
+void SystemProperties::queueNetworkTest(bool queued)
+{
+    vibelight::queueNetworkTest(queued);
 }

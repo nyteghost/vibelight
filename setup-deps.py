@@ -12,7 +12,7 @@ import shutil
 
 ORGANIZATION = "moonlight-stream"
 PREBUILT_REPO = "moonlight-qt-deps"
-TAG = "v8"
+TAG = "v19"
 
 # Written last into a fully extracted deployment. Its presence, a matching
 # tag/asset, and a matching file inventory establish that the deployment is usable.

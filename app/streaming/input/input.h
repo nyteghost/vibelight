@@ -1,6 +1,7 @@
 #pragma once
 
 #include "settings/streamingpreferences.h"
+#include "settings/mousecapturepolicy.h"
 #include "backend/computermanager.h"
 
 #include "SDL_compat.h"
@@ -138,6 +139,10 @@ public:
 
     void setCaptureActive(bool active);
 
+    bool isAbsoluteMouseMode() const { return m_MouseCapturePolicy.absoluteMode(); }
+    bool keepsMouseUnlocked() const { return m_MouseCapturePolicy.keepUnlocked(); }
+    void setKeepMouseUnlocked(bool enabled);
+
     bool isMouseInVideoRegion(int mouseX, int mouseY, int windowWidth = -1, int windowHeight = -1);
 
     void updateKeyboardGrabState();
@@ -147,7 +152,6 @@ public:
     static
     QString getUnmappedGamepads();
 
-private:
     enum KeyCombo {
         KeyComboQuit,
         KeyComboUngrabInput,
@@ -161,9 +165,25 @@ private:
         KeyComboQuitAndExit,
         KeyComboToggleKeyboardGrab,
         KeyComboToggleTimingGraph,
+        KeyComboToggleShortcutMenu,
+        KeyComboPullClipboard,
         KeyComboMax
     };
 
+    // Runs one of Moonlight's own Ctrl+Alt+Shift+<key> actions
+    void performSpecialKeyCombo(KeyCombo combo);
+
+    // Presses and releases a chord of Windows VK_* codes on the remote PC
+    // (e.g. {0xA2, 0xA4, 0x2E} = Ctrl+Alt+Del)
+    void sendHostKeyCombo(const unsigned short* vkCodes, int count);
+
+    // Types text on the host. By default it is sent as Unicode text. With the "typing mode"
+    // option set to key presses (menu), plain US-keyboard characters are sent as real key
+    // events instead, which works in terminals and on Linux hosts where Unicode input
+    // is unreliable. Characters with no key (accents, emoji, ...) still go as Unicode.
+    void typeText(const char* utf8, size_t length);
+
+private:
     GamepadState*
     findStateForGamepad(SDL_JoystickID id);
 
@@ -191,8 +211,6 @@ private:
 
     void handleRelativeFingerEvent(SDL_TouchFingerEvent* event);
 
-    void performSpecialKeyCombo(KeyCombo combo);
-
     static
     Uint32 longPressTimerCallback(Uint32 interval, void* param);
 
@@ -215,6 +233,7 @@ private:
     bool m_ReverseScrollDirection;
     bool m_SwapFaceButtons;
 
+    bool m_NeedsManualCaptureOnLeave;
     bool m_MouseWasInVideoRegion;
     bool m_PendingMouseButtonsAllUpOnVideoRegionLeave;
     bool m_PointerRegionLockActive;
@@ -222,8 +241,12 @@ private:
 
     int m_GamepadMask;
     GamepadState m_GamepadState[MAX_GAMEPADS];
-    QSet<short> m_KeysDown;
+    QSet<uint32_t> m_KeysDown;
     bool m_FakeMouseCaptureActive;
+    bool m_CtrlAltReleaseEnabled;
+    bool m_CtrlAltMouseReleased;
+    bool m_ReleaseKeyHeld = false;       // Z held with Ctrl+Alt
+    bool m_SwallowReleaseKeyUp = false;  // the Z key-up belongs to the mouse release, not the host
     bool m_KeyboardCaptureActive;
     QString m_OldIgnoreDevices;
     QString m_OldIgnoreDevicesExcept;
@@ -252,7 +275,7 @@ private:
     SDL_TimerID m_LongPressTimer;
     int m_StreamWidth;
     int m_StreamHeight;
-    bool m_AbsoluteMouseMode;
+    vibelight::MouseCapturePolicy m_MouseCapturePolicy;
     bool m_AbsoluteTouchMode;
     bool m_DisabledTouchFeedback;
 

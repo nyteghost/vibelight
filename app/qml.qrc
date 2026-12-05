@@ -20,6 +20,7 @@
         <file>gui/ConsoleSpinBox.qml</file>
         <file>gui/main.qml</file>
         <file>gui/PcView.qml</file>
+        <file>gui/HostProfileDialog.qml</file>
         <file>gui/AppView.qml</file>
         <file>gui/GameShelf.qml</file>
         <file>gui/GameStreamProfile.qml</file>
@@ -34,11 +35,17 @@
         <file>gui/StreamWarningCard.qml</file>
         <file>gui/GameActionView.qml</file>
         <file>gui/FullscreenLaunchView.qml</file>
+        <file>gui/SettingsWorkspace.qml</file>
+        <file>gui/WrappingCheckBox.qml</file>
+        <file>gui/WhatsNewDialog.qml</file>
+        <file>gui/DifferencesDialog.qml</file>
         <file>gui/GamepadMapper.qml</file>
         <file>gui/QuitSegue.qml</file>
         <file>gui/NavigableToolButton.qml</file>
         <file>gui/NavigableItemDelegate.qml</file>
+        <file>gui/CardGroupBox.qml</file>
         <file>gui/NavigableMenuItem.qml</file>
+        <file>gui/DescriptiveMenuItem.qml</file>
         <file>gui/CliQuitStreamSegue.qml</file>
         <file>gui/CliStartStreamSegue.qml</file>
         <file>gui/AutoResizingComboBox.qml</file>

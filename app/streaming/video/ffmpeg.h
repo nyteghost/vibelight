@@ -36,6 +36,7 @@ public:
     virtual void renderFrameOnMainThread() override;
     virtual void setHdrMode(bool enabled) override;
     virtual bool notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO info) override;
+    virtual bool getConnectionSnapshot(PCONNECTION_SNAPSHOT snapshot) override;
 
     virtual IFFmpegRenderer* getBackendRenderer();
 #ifdef Q_OS_DARWIN
@@ -149,6 +150,7 @@ private:
     PyroWavePacketLossWarning m_PyroWavePacketLossWarning;
     uint64_t m_LastTimingGraphUs = 0;
     bool m_VrrUsesMaximumBuffer = false;
+    std::mutex m_ConnectionStatsMutex;
     std::set<IFFmpegRenderer::RendererType> m_FailedRenderers;
 
     int m_FramesIn;

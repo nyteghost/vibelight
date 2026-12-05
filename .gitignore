@@ -21,3 +21,5 @@ config.tests/*/Makefile
 /*/debug/
 /app/Moonlight_resource.rc
 /app/qml_qmlcache.qrc
+# Android TV generated work trees stay outside the repository.
+android-tv/**/__pycache__/

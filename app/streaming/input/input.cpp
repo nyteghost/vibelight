@@ -4,12 +4,16 @@
 #include "settings/mappingmanager.h"
 #include "streaming/input/dualsensehaptics.h"
 #include "streaming/input/steamcontroller/steamcontrollerhost.h"
+#include "settings/mousecapturestore.h"
 #include "path.h"
 #include "utils.h"
 
 #include <QtGlobal>
 #include <QDir>
 #include <QGuiApplication>
+#include <QSettings>
+
+#include "streaming/vibelight_logic.h"
 
 SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, int streamHeight)
     : m_MultiController(prefs.multiController),
@@ -22,13 +26,15 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
       m_PointerRegionLockActive(false),
       m_PointerRegionLockToggledByUser(false),
       m_FakeMouseCaptureActive(false),
+      m_CtrlAltReleaseEnabled(prefs.ctrlAltReleaseMouse),
+      m_CtrlAltMouseReleased(false),
       m_KeyboardCaptureActive(false),
       m_CaptureSystemKeysMode(prefs.captureSysKeysMode),
       m_MouseCursorCapturedVisibilityState(SDL_DISABLE),
       m_LongPressTimer(0),
       m_StreamWidth(streamWidth),
       m_StreamHeight(streamHeight),
-      m_AbsoluteMouseMode(prefs.absoluteMouseMode),
+      m_MouseCapturePolicy(prefs.absoluteMouseMode, false),
       m_AbsoluteTouchMode(prefs.absoluteTouchMode),
       m_DisabledTouchFeedback(false),
       m_LeftButtonReleaseTimer(0),
@@ -39,9 +45,25 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
 {
     DualSenseHaptics::resetSpeakerGenerationFloor();
 
+    QSettings mouseSettings;
+    m_MouseCapturePolicy.setKeepUnlocked(WMUtils::isRunningDesktopEnvironment() &&
+                                         vibelight::readKeepMouseUnlocked(mouseSettings));
     // System keys are always captured when running without a DE
     if (!WMUtils::isRunningDesktopEnvironment()) {
         m_CaptureSystemKeysMode = StreamingPreferences::CSK_ALWAYS;
+    }
+
+    // SDL3 breaks our auto-capture-on-leave logic because the mouse focus has already
+    // been lost by the time we attempt to call SDL_CaptureMouse(). Fortunately, SDL3's
+    // own auto-capture logic seems to be stable now (unlike SDL2), so we can rely on
+    // that instead of our own hack when running on sdl2-compat.
+    // https://github.com/libsdl-org/SDL/commit/e54001b02809dcebbb822bd0297919c8c76976a1
+    SDL_version ver;
+    SDL_GetVersion(&ver);
+    m_NeedsManualCaptureOnLeave = !(ver.major == 2 && ver.minor >= 30 && ver.patch >= 50) && !SDL_GetHint("SDL3_VERSION");
+    if (m_NeedsManualCaptureOnLeave) {
+        // Disable the buggy auto-capture on earlier SDL2 builds
+        SDL_SetHint(SDL_HINT_MOUSE_AUTO_CAPTURE, "0");
     }
 
     // Allow gamepad input when the app doesn't have focus if requested
@@ -103,8 +125,8 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     m_SpecialKeyCombos[KeyComboToggleMouseMode].enabled = true;
 
     m_SpecialKeyCombos[KeyComboToggleCursorHide].keyCombo = KeyComboToggleCursorHide;
-    m_SpecialKeyCombos[KeyComboToggleCursorHide].keyCode = SDLK_c;
-    m_SpecialKeyCombos[KeyComboToggleCursorHide].scanCode = SDL_SCANCODE_C;
+    m_SpecialKeyCombos[KeyComboToggleCursorHide].keyCode = SDLK_u;
+    m_SpecialKeyCombos[KeyComboToggleCursorHide].scanCode = SDL_SCANCODE_U;
     m_SpecialKeyCombos[KeyComboToggleCursorHide].enabled = true;
 
     m_SpecialKeyCombos[KeyComboToggleMinimize].keyCombo = KeyComboToggleMinimize;
@@ -136,6 +158,20 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     m_SpecialKeyCombos[KeyComboToggleTimingGraph].keyCode = SDLK_f;
     m_SpecialKeyCombos[KeyComboToggleTimingGraph].scanCode = SDL_SCANCODE_F;
     m_SpecialKeyCombos[KeyComboToggleTimingGraph].enabled = true;
+    // Ctrl+Alt+Shift+C copies the host's clipboard to this PC (Vibebeam hosts only). The
+    // upstream "show/hide cursor" combo that used to be on C moved to U.
+    m_SpecialKeyCombos[KeyComboPullClipboard].keyCombo = KeyComboPullClipboard;
+    m_SpecialKeyCombos[KeyComboPullClipboard].keyCode = SDLK_c;
+    m_SpecialKeyCombos[KeyComboPullClipboard].scanCode = SDL_SCANCODE_C;
+    m_SpecialKeyCombos[KeyComboPullClipboard].enabled = true;
+
+    // The last key of the shortcuts menu hotkey can be changed in Settings (H by default)
+    const int menuLetterIndex = vibelight::sanitizeMenuHotkey(
+                QSettings().value("vibelight/menuHotkey", "H").toString().toStdString()) - 'A';
+    m_SpecialKeyCombos[KeyComboToggleShortcutMenu].keyCombo = KeyComboToggleShortcutMenu;
+    m_SpecialKeyCombos[KeyComboToggleShortcutMenu].keyCode = (SDL_Keycode)(SDLK_a + menuLetterIndex);
+    m_SpecialKeyCombos[KeyComboToggleShortcutMenu].scanCode = (SDL_Scancode)(SDL_SCANCODE_A + menuLetterIndex);
+    m_SpecialKeyCombos[KeyComboToggleShortcutMenu].enabled = true;
 
     m_OldIgnoreDevices = SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES);
     m_OldIgnoreDevicesExcept = SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
@@ -337,50 +373,17 @@ void SdlInputHandler::setWindow(SDL_Window *window)
     m_Window = window;
 }
 
-void SdlInputHandler::raiseAllKeys()
-{
-    if (m_KeysDown.isEmpty()) {
-        return;
-    }
-
-    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                "Raising %d keys",
-                (int)m_KeysDown.count());
-
-    for (auto keyDown : std::as_const(m_KeysDown)) {
-        LiSendKeyboardEvent(keyDown, KEY_ACTION_UP, 0);
-    }
-
-    m_KeysDown.clear();
-}
-
-void SdlInputHandler::notifyMouseLeave()
-{
-    // SDL on Windows doesn't send the mouse button up until the mouse re-enters the window
-    // after leaving it. This breaks some of the Aero snap gestures, so we'll capture it to
-    // allow us to receive the mouse button up events later.
-    //
-    // On macOS and X11, capturing the mouse allows us to receive mouse motion outside the
-    // window (button up already worked without capture).
-    if (m_AbsoluteMouseMode && isCaptureActive()) {
-        // NB: Not using SDL_GetGlobalMouseState() because we want our state not the system's
-        Uint32 mouseState = SDL_GetMouseState(nullptr, nullptr);
-        for (Uint32 button = SDL_BUTTON_LEFT; button <= SDL_BUTTON_X2; button++) {
-            if (mouseState & SDL_BUTTON(button)) {
-                SDL_CaptureMouse(SDL_TRUE);
-                break;
-            }
-        }
-    }
-}
-
 void SdlInputHandler::notifyFocusLost()
 {
+    // Another window took over, so the hold-Ctrl+Alt release no longer applies
+    m_CtrlAltMouseReleased = false;
+    m_ReleaseKeyHeld = false;
+
     // Release mouse cursor when another window is activated (e.g. by using ALT+TAB).
     // This lets user to interact with our window's title bar and with the buttons in it.
     // Doing this while the window is full-screen breaks the transition out of FS
     // (desktop and exclusive), so we must check for that before releasing mouse capture.
-    if (!(SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN) && !m_AbsoluteMouseMode) {
+    if (!(SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN) && !isAbsoluteMouseMode()) {
         setCaptureActive(false);
     }
 
@@ -469,15 +472,20 @@ bool SdlInputHandler::isSystemKeyCaptureActive()
 void SdlInputHandler::setCaptureActive(bool active)
 {
     if (active) {
+        if (keepsMouseUnlocked()) {
+            // Click-to-resume, menu dismissal and window recreation must never
+            // re-enable relative capture while the persistent override is on.
+            SDL_SetRelativeMouseMode(SDL_FALSE);
+        }
         // If we're in relative mode, try to activate SDL's relative mouse mode
-        if (m_AbsoluteMouseMode || SDL_SetRelativeMouseMode(SDL_TRUE) < 0) {
+        if (isAbsoluteMouseMode() || SDL_SetRelativeMouseMode(SDL_TRUE) < 0) {
             // Relative mouse mode didn't work or was disabled, so we'll just hide the cursor
             SDL_ShowCursor(m_MouseCursorCapturedVisibilityState);
             m_FakeMouseCaptureActive = true;
         }
 
         // Synchronize the client and host cursor when activating absolute capture
-        if (m_AbsoluteMouseMode) {
+        if (isAbsoluteMouseMode()) {
             int mouseX, mouseY;
             int windowX, windowY;
 
@@ -518,6 +526,19 @@ void SdlInputHandler::setCaptureActive(bool active)
 
     // Now update the keyboard grab
     updateKeyboardGrabState();
+}
+
+void SdlInputHandler::setKeepMouseUnlocked(bool enabled)
+{
+    const bool wasActive = isCaptureActive() || m_CtrlAltMouseReleased;
+    m_CtrlAltMouseReleased = false;
+    m_ReleaseKeyHeld = false;
+    raiseAllKeys();
+    setCaptureActive(false);
+    m_MouseCapturePolicy.setKeepUnlocked(enabled);
+    QSettings settings;
+    vibelight::saveKeepMouseUnlocked(settings, enabled);
+    setCaptureActive(wasActive);
 }
 
 void SdlInputHandler::handleTouchFingerEvent(SDL_TouchFingerEvent* event)

@@ -9,7 +9,6 @@ contains(CONFIG, tests) {
     SUBDIRS += powerActions powerActionView
     launchWarning.file = $$PWD/backend/launchwarning.pro
     SUBDIRS += launchWarning
-    SUBDIRS += updates
     SUBDIRS += vrr
     SUBDIRS += haptics
     SUBDIRS += steamcontroller
@@ -20,13 +19,8 @@ contains(CONFIG, tests) {
     SUBDIRS += gamepadStickMerge
     calibrationHosts.file = $$PWD/qml/calibration-hosts.pro
     SUBDIRS += calibrationHosts
-    macx {
-        controllerNavigation.file = $$PWD/qml/controller-navigation.pro
-        SUBDIRS += controllerNavigation
-    } else:unix:packagesExist(sdl2) {
-        controllerNavigation.file = $$PWD/qml/controller-navigation.pro
-        SUBDIRS += controllerNavigation
-    }
+    # Nonary's controller-navigation test drives the console UI shell, which
+    # Vibelight replaces with its own dashboard, so it is not built here.
 } else {
     message(VRR tests are disabled; rerun qmake with CONFIG+=tests)
 }

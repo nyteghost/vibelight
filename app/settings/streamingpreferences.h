@@ -1,3 +1,4 @@
+#include "bitratepolicy.h"
 #pragma once
 
 #include <QObject>
@@ -47,6 +48,14 @@ public:
     int vrrToleranceUs() const { return m_VrrTimingOptions.toleranceUs; }
     void setVrrToleranceUs(int value);
     VrrTimingOptions vrrTimingOptions() const { return m_VrrTimingOptions; }
+
+    // Session-owned copies prevent host overrides and runtime fallbacks leaking globally.
+    StreamingPreferences* cloneForSession() const;
+    StreamingPreferences* forHost(const QString& uuid) const;
+    bool sessionBitrateLocked() const { return m_SessionBitratePolicy.locked; }
+    bool sessionAdaptiveBitrate() const { return m_SessionBitratePolicy.adaptive(); }
+
+    vibelight::BitratePolicy sessionBitratePolicy() const { return m_SessionBitratePolicy; }
 
     enum AudioConfig
     {
@@ -236,6 +245,8 @@ public:
     Q_PROPERTY(UIDisplayMode uiDisplayMode MEMBER uiDisplayMode NOTIFY uiDisplayModeChanged)
     Q_PROPERTY(bool swapMouseButtons MEMBER swapMouseButtons NOTIFY mouseButtonsChanged)
     Q_PROPERTY(bool muteOnFocusLoss MEMBER muteOnFocusLoss NOTIFY muteOnFocusLossChanged)
+    Q_PROPERTY(bool autoReconnect MEMBER autoReconnect NOTIFY autoReconnectChanged)
+    Q_PROPERTY(bool ctrlAltReleaseMouse MEMBER ctrlAltReleaseMouse NOTIFY ctrlAltReleaseMouseChanged)
     Q_PROPERTY(bool backgroundGamepad MEMBER backgroundGamepad NOTIFY backgroundGamepadChanged)
     Q_PROPERTY(bool reverseScrollDirection MEMBER reverseScrollDirection NOTIFY reverseScrollDirectionChanged)
     Q_PROPERTY(bool swapFaceButtons MEMBER swapFaceButtons NOTIFY swapFaceButtonsChanged)
@@ -302,6 +313,8 @@ public:
     bool showFrametimeGraph;
     bool swapMouseButtons;
     bool muteOnFocusLoss;
+    bool autoReconnect;
+    bool ctrlAltReleaseMouse;
     bool backgroundGamepad;
     bool reverseScrollDirection;
     bool swapFaceButtons;
@@ -380,6 +393,8 @@ signals:
     void showFrametimeGraphChanged();
     void mouseButtonsChanged();
     void muteOnFocusLossChanged();
+    void autoReconnectChanged();
+    void ctrlAltReleaseMouseChanged();
     void backgroundGamepadChanged();
     void reverseScrollDirectionChanged();
     void swapFaceButtonsChanged();
@@ -398,4 +413,6 @@ private:
     QQmlEngine* m_QmlEngine;
     bool m_ExportingDiagnostics = false;
     QString m_DiagnosticsStatus;
+    bool m_IsSessionSnapshot = false;
+    vibelight::BitratePolicy m_SessionBitratePolicy;
 };

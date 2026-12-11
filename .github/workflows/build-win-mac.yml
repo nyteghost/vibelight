@@ -386,18 +386,18 @@ jobs:
           echo 'Universal x86_64/arm64 DMG identity verified; no Developer ID signing or notarization requested.'
 
       - name: Stage Windows installer bundle
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !inputs.windows_only
         shell: pwsh
         run: |
           $ci = $Env:CI_VERSION
-          $bundle = "build/installer-release/MoonlightSetup-$ci.exe"
+          $bundle = "build/installer-release/VibelightSetup-$ci.exe"
           if (!(Test-Path $bundle)) { throw "Missing installer bundle $bundle" }
           if ($ci -match '-(vrr\d+(\.\d+)?|daily\.\d+)$') {
             $expected = & ./scripts/vrr-pe-version.ps1 -CiVersion $ci
             if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($expected)) {
               throw "Could not map CI_VERSION '$ci' to a Windows PE/MSI version"
             }
-            $exe = "build/build-x64-release/app/release/Moonlight.exe"
+            $exe = "build/build-x64-release/app/release/Vibelight.exe"
             $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $exe))
             if ($info.FileVersion -notlike "$expected*") {
               throw "Moonlight.exe FileVersion is '$($info.FileVersion)', expected $expected"
@@ -408,7 +408,7 @@ jobs:
             & ./scripts/check-daily-packages.ps1 -CiVersion $ci
             if ($LASTEXITCODE -ne 0) { throw "Daily package validation failed" }
           }
-          Copy-Item $bundle "build/installer-x64-release/MoonlightSetup-$ci.exe"
+          Copy-Item $bundle "build/installer-x64-release/VibelightSetup-$ci.exe"
 
       - name: Recheck VRR version ordering after Windows packaging
         if: runner.os == 'Windows' && contains(inputs.ci_version, '-vrr')
@@ -421,12 +421,12 @@ jobs:
 
       - name: Upload Windows release packages
         uses: actions/upload-artifact@v6
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !inputs.windows_only
         with:
           name: Moonlight-Windows-Release-${{ env.CI_VERSION }}
           path: |
-            build/installer-x64-release/MoonlightSetup-${{ env.CI_VERSION }}.exe
-            build/installer-x64-release/MoonlightPortable-x64-${{ env.CI_VERSION }}.zip
+            build/installer-x64-release/VibelightSetup-${{ env.CI_VERSION }}.exe
+            build/installer-x64-release/VibelightPortable-x64-${{ env.CI_VERSION }}.zip
           compression-level: 0
           if-no-files-found: error
 

@@ -47,6 +47,12 @@ constexpr int MAX_GAMEPADS = 16;
 constexpr int SDL_TRUE = 1, SDL_FALSE = 0;
 constexpr int SDL_SENSOR_ACCEL = 1, SDL_SENSOR_GYRO = 2;
 constexpr uint8_t LI_MOTION_TYPE_ACCEL = 1, LI_MOTION_TYPE_GYRO = 2;
+constexpr int SDL_LOG_CATEGORY_APPLICATION = 0;
+void SDL_LogWarn(int, const char*, ...) {}
+namespace Utils {
+// No SENSOR_REPORT_RATE_LIMIT_HZ override in the test environment.
+template <typename T> bool getEnvironmentVariableOverride(const char*, T*) { return false; }
+}
 using SDL_JoystickID = int32_t;
 using SDL_TimerID = int;
 struct SDL_GameController { bool enabled[3] = {}; };

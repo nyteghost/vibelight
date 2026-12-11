@@ -134,7 +134,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: cmd
         run: |
-          for /f "usebackq delims=" %%i in (`scripts\vswhere.exe -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x64
+          call scripts\find-vswhere.bat
+          if errorlevel 1 exit /b 1
+          %VSWHERE% -latest -property installationPath > "%RUNNER_TEMP%\vs-root.txt"
+          if errorlevel 1 exit /b 1
+          set /p VS_ROOT=<"%RUNNER_TEMP%\vs-root.txt"
+          call "%VS_ROOT%\VC\Auxiliary\Build\vcvarsall.bat" x64
           if errorlevel 1 exit /b 1
           set "PATH=%QT_PATH%;%PATH%"
           mkdir build\tests-vrr

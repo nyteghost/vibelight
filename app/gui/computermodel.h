@@ -3,6 +3,10 @@
 
 #include <QAbstractListModel>
 #include <QHash>
+#include <QVariantMap>
+#include <memory>
+
+class SpeedTester;
 
 class ComputerModel : public QAbstractListModel
 {
@@ -26,6 +30,7 @@ class ComputerModel : public QAbstractListModel
 
 public:
     explicit ComputerModel(QObject* object = nullptr);
+    ~ComputerModel() override;
 
     // Must be called before any QAbstractListModel functions
     Q_INVOKABLE void initialize(ComputerManager* computerManager);
@@ -63,6 +68,11 @@ public:
     Q_INVOKABLE void checkTwoFactorForComputer(int computerIndex, QString code);
     Q_INVOKABLE void cancelTwoFactorForComputer(int computerIndex);
 
+    // "Find the bottleneck": runs the speed legs off the UI thread and emits bottleneckProgress
+    // steps, then bottleneckCompleted. cancelBottleneck() aborts it; no completion is emitted after.
+    Q_INVOKABLE void findBottleneckForComputer(int computerIndex);
+    Q_INVOKABLE void cancelBottleneck();
+
     Q_INVOKABLE void chooseMonitorForComputer(int computerIndex);
     Q_INVOKABLE void setMonitorForComputer(int computerIndex, QString monitorId);
     Q_INVOKABLE QVariantMap profileForComputer(int computerIndex) const;
@@ -74,6 +84,8 @@ signals:
     void connectionTestCompleted(int result, QString blockedPorts);
     void monitorsReady(int computerIndex, QStringList ids, QStringList names, QString current, QString error);
     void twoFactorCheckCompleted(int computerIndex, int status, QString error);
+    void bottleneckProgress(QString step);
+    void bottleneckCompleted(QVariantMap result);
 
 private slots:
     void handleComputerStateChanged(NvComputer* computer);
@@ -84,5 +96,8 @@ private:
     QVector<NvComputer*> m_Computers;
     QHash<QString, quint64> m_MonitorRequestGenerations;
     QHash<QString, quint64> m_TwoFactorRequestGenerations;
+    QHash<QString, quint64> m_BottleneckGenerations;
+    std::shared_ptr<SpeedTester> m_BottleneckTester;
+    QString m_BottleneckUuid;
     ComputerManager* m_ComputerManager;
 };

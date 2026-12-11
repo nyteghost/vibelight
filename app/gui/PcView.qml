@@ -161,6 +161,8 @@ CenteredGridView {
         model.pairingCompleted.connect(pairingComplete)
         model.connectionTestCompleted.connect(testConnectionDialog.connectionTestComplete)
         model.monitorsReady.connect(chooseMonitorDialog.monitorsReady)
+        model.bottleneckProgress.connect(bottleneckDialog.bottleneckProgress)
+        model.bottleneckCompleted.connect(bottleneckDialog.bottleneckCompleted)
         model.twoFactorCheckCompleted.connect(twoFactorCheckComplete)
         return model
     }
@@ -393,6 +395,11 @@ CenteredGridView {
                         computerModel.testConnectionForComputer(index)
                         testConnectionDialog.open()
                     }
+                }
+                NavigableMenuItem {
+                    text: qsTr("Find the bottleneck")
+                    onTriggered: bottleneckDialog.start(index, model.name)
+                    visible: model.online && model.paired
                 }
 
                 NavigableMenuItem {
@@ -638,6 +645,11 @@ CenteredGridView {
             // Stop showing the spinner and show the image instead
             showSpinner = false
         }
+    }
+
+    BottleneckDialog {
+        id: bottleneckDialog
+        profileModel: computerModel
     }
 
     HostProfileDialog {

@@ -4,6 +4,7 @@
 #include "streaming/vibelight_logic.h"
 #include "settings/hostprofile.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -334,6 +335,7 @@ static void testHostProfileBounds()
     CHECK(!(HostProfile{1920, 1080, 10000, 20000, false}.valid()));
     CHECK(!(HostProfile{1920, 1080, 60, 499, false}.valid()));
     CHECK(!(HostProfile{1920, 1080, 60, 150001, false}.valid()));
+    CHECK(vibelight::MaxProfileBitrateKbps == 150000);
 }
 
 static void testIntervalGate()
@@ -427,6 +429,120 @@ static void testPlanKeyTyping()
     CHECK(sameSteps(planKeyTyping(bell, 1), {text("\x07")}));
 }
 
+static void testRateMeterWarmup()
+{
+    vibelight::RateMeter m(1000, 1000);
+    m.add(10000000, 1500);   // inside the warm-up: ignored
+    m.add(6000000, 3000);
+    m.add(6000000, 4000);
+    auto r = m.mbps(4000);   // 12e6 bytes over the 2 s after warm-up
+    CHECK(r.has_value());
+    CHECK(r && std::fabs(*r - 48.0) < 0.01);
+}
+
+static void testRateMeterFallback()
+{
+    vibelight::RateMeter m(1000, 1000);
+    m.add(1000000, 1500);    // only warm-up bytes: use all bytes over the whole window
+    auto r = m.mbps(3000);
+    CHECK(r.has_value());
+    CHECK(r && std::fabs(*r - 4.0) < 0.01);
+}
+
+static void testRateMeterNoBytes()
+{
+    vibelight::RateMeter m(1000, 1000);
+    CHECK(!m.mbps(7000).has_value());
+    m.add(1000, 1500);
+    CHECK(!m.mbps(1000).has_value());   // empty window
+}
+
+static void testBottleneckHomeUpload()
+{
+    vibelight::BottleneckInputs in;
+    in.homeToWork = 42; in.homeUp = 45; in.workDown = 480;
+    auto v = vibelight::analyzeBottleneck(in);
+    CHECK(v.limit == vibelight::BottleneckVerdict::HomeUpload);
+    CHECK(v.text == "Home internet upload is the limit (45 Mbps).");
+    CHECK(v.suggestedMbps == 30);
+    // A tie names the home upload
+    in.homeUp = 100; in.workDown = 100; in.homeToWork = 90;
+    CHECK(vibelight::analyzeBottleneck(in).limit == vibelight::BottleneckVerdict::HomeUpload);
+}
+
+static void testBottleneckWorkDownload()
+{
+    vibelight::BottleneckInputs in;
+    in.homeToWork = 90; in.homeUp = 900; in.workDown = 100;
+    auto v = vibelight::analyzeBottleneck(in);
+    CHECK(v.limit == vibelight::BottleneckVerdict::WorkDownload);
+    CHECK(v.text == "Work internet download is the limit (100 Mbps).");
+    CHECK(v.suggestedMbps == 70);
+}
+
+static void testBottleneckRoute()
+{
+    vibelight::BottleneckInputs in;
+    in.homeToWork = 20; in.homeUp = 500; in.workDown = 500;
+    auto v = vibelight::analyzeBottleneck(in);
+    CHECK(v.limit == vibelight::BottleneckVerdict::Route);
+    CHECK(v.text == "The route between home and work is the limit (ISP routing, VPN, or work firewall throttling).");
+    CHECK(v.suggestedMbps == 15);
+}
+
+static void testBottleneckMostlyRoute()
+{
+    vibelight::BottleneckInputs in;
+    in.homeToWork = 300; in.homeUp = 500; in.workDown = 900;
+    auto v = vibelight::analyzeBottleneck(in);
+    CHECK(v.limit == vibelight::BottleneckVerdict::MostlyRoute);
+    CHECK(v.text == "Mostly the route between home and work, with home upload or work download close behind.");
+    CHECK(v.suggestedMbps == 240);
+}
+
+static void testBottleneckSlowPathStillSuggests()
+{
+    vibelight::BottleneckInputs in;
+    in.homeToWork = 5; in.homeUp = 500; in.workDown = 500;
+    CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 1);   // measured but under 6.25 Mbps: minimum useful value
+    in.homeToWork = 6.25;
+    CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 5);
+}
+
+static void testBottleneckNoPath()
+{
+    vibelight::BottleneckInputs in;
+    in.workDown = 500;
+    auto v = vibelight::analyzeBottleneck(in);
+    CHECK(v.limit == vibelight::BottleneckVerdict::NotMeasured);
+    CHECK(v.suggestedMbps == 0);
+    CHECK(v.text == "Couldn't reach the host; only the work end was tested.");
+}
+
+static void testBottleneckOneEdgeMissing()
+{
+    vibelight::BottleneckInputs in;
+    in.homeToWork = 40; in.workDown = 45;
+    auto v = vibelight::analyzeBottleneck(in);
+    CHECK(v.limit == vibelight::BottleneckVerdict::WorkDownload);
+    CHECK(v.text == "Work internet download is the limit (45 Mbps). The home end wasn't checked.");
+    in = vibelight::BottleneckInputs();
+    in.homeToWork = 40; in.homeUp = 45;
+    v = vibelight::analyzeBottleneck(in);
+    CHECK(v.limit == vibelight::BottleneckVerdict::HomeUpload);
+    CHECK(v.text == "Home internet upload is the limit (45 Mbps). The work end wasn't checked.");
+}
+
+static void testBottleneckNoEdges()
+{
+    vibelight::BottleneckInputs in;
+    in.homeToWork = 52;
+    auto v = vibelight::analyzeBottleneck(in);
+    CHECK(v.limit == vibelight::BottleneckVerdict::NotMeasured);
+    CHECK(v.text == "Only the home-to-work speed was measured; neither end's internet speed was checked.");
+    CHECK(v.suggestedMbps == 40);
+}
+
 int main()
 {
     testHostProfileBounds();
@@ -441,6 +557,17 @@ int main()
     testClipboardChangeGate();
     testClipboardPullBackoff();
     testPlanKeyTyping();
+    testRateMeterWarmup();
+    testRateMeterFallback();
+    testRateMeterNoBytes();
+    testBottleneckHomeUpload();
+    testBottleneckWorkDownload();
+    testBottleneckRoute();
+    testBottleneckMostlyRoute();
+    testBottleneckSlowPathStillSuggests();
+    testBottleneckNoPath();
+    testBottleneckOneEdgeMissing();
+    testBottleneckNoEdges();
 
     if (g_failures == 0) {
         std::printf("All logic tests passed\n");

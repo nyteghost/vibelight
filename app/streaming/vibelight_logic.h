@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -380,6 +381,97 @@ inline char sanitizeMenuHotkey(const std::string& saved)
         }
     }
     return 'H';
+}
+
+// Counts bytes moved and reports Mbps, ignoring the first warmupMs (TCP slow start). Same
+// semantics as the host's rate_meter_t. Times are milliseconds on any steady clock.
+class RateMeter
+{
+public:
+    RateMeter(std::uint64_t startMs, std::uint64_t warmupMs)
+        : m_StartMs(startMs), m_MeasureFromMs(startMs + warmupMs) {}
+
+    void add(std::uint64_t bytes, std::uint64_t nowMs) {
+        m_TotalBytes += bytes;
+        if (nowMs >= m_MeasureFromMs) {
+            m_MeasuredBytes += bytes;
+        }
+    }
+
+    // Nothing if no bytes arrived or the window is empty. If every byte came during the
+    // warm-up, falls back to all bytes over the whole window.
+    std::optional<double> mbps(std::uint64_t nowMs) const {
+        if (m_TotalBytes == 0) {
+            return std::nullopt;
+        }
+        std::uint64_t from = m_MeasureFromMs;
+        std::uint64_t bytes = m_MeasuredBytes;
+        if (bytes == 0) {
+            from = m_StartMs;
+            bytes = m_TotalBytes;
+        }
+        if (nowMs <= from) {
+            return std::nullopt;
+        }
+        return (double)bytes * 8.0 / ((double)(nowMs - from) / 1000.0) / 1e6;
+    }
+
+private:
+    std::uint64_t m_StartMs, m_MeasureFromMs;
+    std::uint64_t m_TotalBytes = 0;
+    std::uint64_t m_MeasuredBytes = 0;
+};
+
+// Speeds in Mbps; each is empty when that leg wasn't measured.
+struct BottleneckInputs
+{
+    std::optional<double> homeToWork, workToHome, homeUp, homeDown, workUp, workDown;
+};
+
+struct BottleneckVerdict
+{
+    enum Limit { NotMeasured, HomeUpload, WorkDownload, Route, MostlyRoute };
+    Limit limit = NotMeasured;
+    std::string text;
+    int suggestedMbps = 0;   // 0 when homeToWork is missing; at least 1 once it was measured
+};
+
+// Says what caps the stream bitrate: the home upload, the work download, or the route between.
+inline BottleneckVerdict analyzeBottleneck(const BottleneckInputs& in)
+{
+    BottleneckVerdict v;
+    if (!in.homeToWork) {
+        v.text = "Couldn't reach the host; only the work end was tested.";
+        return v;
+    }
+    const double path = *in.homeToWork;
+    v.suggestedMbps = (std::max)(1, (int)std::floor(path * 0.8 / 5.0 + 1e-9) * 5);
+
+    std::string missing;
+    if (!in.homeUp && in.workDown) {
+        missing = " The home end wasn't checked.";
+    } else if (in.homeUp && !in.workDown) {
+        missing = " The work end wasn't checked.";
+    }
+    if (!in.homeUp && !in.workDown) {
+        v.text = "Only the home-to-work speed was measured; neither end's internet speed was checked.";
+        return v;
+    }
+
+    const bool homeIsEdge = in.homeUp && (!in.workDown || *in.homeUp <= *in.workDown);
+    const double edge = homeIsEdge ? *in.homeUp : *in.workDown;
+    if (path >= 0.8 * edge) {
+        v.limit = homeIsEdge ? BottleneckVerdict::HomeUpload : BottleneckVerdict::WorkDownload;
+        v.text = std::string(homeIsEdge ? "Home internet upload" : "Work internet download") +
+                 " is the limit (" + std::to_string(std::lround(edge)) + " Mbps)." + missing;
+    } else if (path < 0.5 * edge) {
+        v.limit = BottleneckVerdict::Route;
+        v.text = "The route between home and work is the limit (ISP routing, VPN, or work firewall throttling)." + missing;
+    } else {
+        v.limit = BottleneckVerdict::MostlyRoute;
+        v.text = "Mostly the route between home and work, with home upload or work download close behind." + missing;
+    }
+    return v;
 }
 
 } // namespace vibelight

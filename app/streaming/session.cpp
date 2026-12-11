@@ -3869,6 +3869,8 @@ void Session::exec()
             case SDL_CODE_STEAM_CONTROLLER_LINK:
                 m_InputHandler->handleSteamControllerEvent(&event.user);
                 break;
+            case SDL_CODE_STEAM_CONTROLLER_QUIT:
+                goto DispatchDeferredCleanup;
             default:
                 SDL_assert(false);
             }

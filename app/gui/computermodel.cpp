@@ -7,7 +7,13 @@
 #include <QPointer>
 #include <QCoreApplication>
 #include <memory>
+#include <functional>
 #include "backend/nvhttp.h"
+#include "backend/speedtest.h"
+#include "backend/identitymanager.h"
+#include "streaming/vibelight_logic.h"
+#include <QDebug>
+#include <QUrl>
 #include "settings/hostprofilestore.h"
 
 ComputerModel::ComputerModel(QObject* object)
@@ -490,4 +496,125 @@ QString ComputerModel::saveProfileForComputer(QString uuid, QVariantMap values, 
         if (m_Computers[row]->uuid == uuid) emit dataChanged(index(row), index(row), {ProfileSummaryRole});
     }
     return {};
+}
+
+void ComputerModel::cancelBottleneck()
+{
+    if (m_BottleneckTester) {
+        // Bumping the generation makes every queued progress/completion callback drop itself.
+        ++m_BottleneckGenerations[m_BottleneckUuid];
+        m_BottleneckTester->cancel();
+        m_BottleneckTester.reset();
+        qInfo() << "[speedtest] bottleneck check cancelled";
+    }
+}
+
+void ComputerModel::findBottleneckForComputer(int computerIndex)
+{
+    if (computerIndex < 0 || computerIndex >= m_Computers.count()) {
+        return;
+    }
+
+    cancelBottleneck();
+
+    NvComputer* computer = m_Computers[computerIndex];
+    const QString computerUuid = computer->uuid;
+    const NvAddress address = computer->activeAddress;
+    const uint16_t httpsPort = computer->activeHttpsPort;
+    const QSslCertificate serverCert = computer->serverCert;
+    const bool useTrueUid = !computer->isNvidiaServerSoftware;
+
+    // Same base URL and unique id that NvHTTP builds.
+    QUrl base;
+    base.setScheme("https");
+    base.setHost(address.address());
+    base.setPort(httpsPort);
+    const QString uniqueId = useTrueUid ? IdentityManager::get()->getUniqueId()
+                                        : QStringLiteral("0123456789ABCDEF");
+
+    const quint64 generation = ++m_BottleneckGenerations[computerUuid];
+    const auto tester = std::make_shared<SpeedTester>(base, uniqueId, serverCert);
+    m_BottleneckTester = tester;
+    m_BottleneckUuid = computerUuid;
+    qInfo() << "[speedtest] bottleneck check started";
+
+    const auto modelGuard = std::make_shared<QPointer<ComputerModel>>(this);
+    QThreadPool::globalInstance()->start([modelGuard, tester, computerUuid, generation]() {
+        // Posts to the GUI thread; the callback drops itself if the model is gone or the run was
+        // cancelled/superseded (generation changed).
+        auto post = [modelGuard, computerUuid, generation](std::function<void(ComputerModel*)> fn) {
+            if (auto* app = QCoreApplication::instance()) {
+                QMetaObject::invokeMethod(app, [modelGuard, computerUuid, generation, fn]() {
+                    ComputerModel* model = modelGuard->data();
+                    if (!model || model->m_BottleneckGenerations.value(computerUuid) != generation) {
+                        return;
+                    }
+                    fn(model);
+                }, Qt::QueuedConnection);
+            }
+        };
+        auto progress = [&post](const QString& step) {
+            post([step](ComputerModel* model) { emit model->bottleneckProgress(step); });
+        };
+        auto value = [](const std::optional<double>& v) { return v ? *v : -1.0; };
+
+        vibelight::BottleneckInputs in;
+        QString hostNote;
+        bool skipHost = false;
+        auto checkHost = [&](int status) {
+            QString note;
+            if (status == 404) note = ComputerModel::tr("Update Vibebeam on the host to test the home end.");
+            else if (status == 409) note = ComputerModel::tr("A stream is open on this host. Close it and try again.");
+            else if (status == 429) note = ComputerModel::tr("Another speed test is running on this host.");
+            if (!note.isEmpty()) {
+                hostNote = note;
+                skipHost = true;
+            }
+        };
+
+        progress(ComputerModel::tr("Testing work internet…"));
+        in.workDown = tester->cloudflareDown().mbps;
+        in.workUp = tester->cloudflareUp().mbps;
+
+        progress(ComputerModel::tr("Testing home → work…"));
+        SpeedLeg leg = tester->hostDown();
+        in.homeToWork = leg.mbps;
+        checkHost(leg.httpStatus);
+
+        if (!skipHost) {
+            progress(ComputerModel::tr("Testing work → home…"));
+            leg = tester->hostUp();
+            in.workToHome = leg.mbps;
+            checkHost(leg.httpStatus);
+        }
+
+        if (!skipHost) {
+            progress(ComputerModel::tr("Testing home internet…"));
+            SpeedLeg up, down;
+            tester->hostInternet(up, down);
+            in.homeUp = up.mbps;
+            in.homeDown = down.mbps;
+            checkHost(up.httpStatus ? up.httpStatus : down.httpStatus);
+        }
+
+        const vibelight::BottleneckVerdict verdict = vibelight::analyzeBottleneck(in);
+
+        QVariantMap result;
+        result["homeToWork"] = value(in.homeToWork);
+        result["workToHome"] = value(in.workToHome);
+        result["homeUp"] = value(in.homeUp);
+        result["homeDown"] = value(in.homeDown);
+        result["workUp"] = value(in.workUp);
+        result["workDown"] = value(in.workDown);
+        result["hostNote"] = hostNote;
+        result["verdict"] = QString::fromStdString(verdict.text);
+        result["suggestedMbps"] = verdict.suggestedMbps;
+        result["uuid"] = computerUuid;
+
+        qInfo() << "[speedtest] bottleneck check finished";
+        post([result](ComputerModel* model) {
+            model->m_BottleneckTester.reset();
+            emit model->bottleneckCompleted(result);
+        });
+    });
 }

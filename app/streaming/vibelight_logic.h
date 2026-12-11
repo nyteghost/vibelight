@@ -445,7 +445,7 @@ inline BottleneckVerdict analyzeBottleneck(const BottleneckInputs& in)
         return v;
     }
     const double path = *in.homeToWork;
-    v.suggestedMbps = std::max(1, (int)std::floor(path * 0.8 / 5.0 + 1e-9) * 5);
+    v.suggestedMbps = (std::max)(1, (int)std::floor(path * 0.8 / 5.0 + 1e-9) * 5);
 
     std::string missing;
     if (!in.homeUp && in.workDown) {

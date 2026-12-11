@@ -43,12 +43,18 @@ QString legText(const SpeedLeg& leg)
         .arg(leg.error.isEmpty() ? QString("-") : leg.error);
 }
 
-void configureHostRequest(QNetworkRequest& request)
+// HTTP/2 would multiplex all connections of a leg over one socket.
+void disableMultiplexing(QNetworkRequest& request)
 {
-    request.setSslConfiguration(IdentityManager::get()->getSslConfig());
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
 #endif
+}
+
+void configureHostRequest(QNetworkRequest& request)
+{
+    request.setSslConfiguration(IdentityManager::get()->getSslConfig());
+    disableMultiplexing(request);
 }
 
 // Same pinned-cert rule as NvHTTP::handleSslErrors, plus a check that the peer really presented it.
@@ -144,6 +150,7 @@ SpeedLeg SpeedTester::runStreamLeg(const char* name, bool host, bool upload, con
     bool stopping = false;
     bool cancelled = false;
     bool okSeen = false;
+    bool failed = false;   // any reply refused or broken (not our own abort)
     int failedStatus = 0;
     QString firstError;
 
@@ -164,6 +171,7 @@ SpeedLeg SpeedTester::runStreamLeg(const char* name, bool host, bool upload, con
             configureHostRequest(request);
         } else {
             request.setHeader(QNetworkRequest::UserAgentHeader, "Vibelight-speedtest");
+            disableMultiplexing(request);
         }
         if (upload) {
             request.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
@@ -175,7 +183,9 @@ SpeedLeg SpeedTester::runStreamLeg(const char* name, bool host, bool upload, con
             QObject::connect(reply, &QNetworkReply::uploadProgress, reply, [&, reply](qint64 sent, qint64) {
                 const qint64 last = reply->property("sent").toLongLong();
                 if (sent > last) {
-                    meter.add(quint64(sent - last), quint64(clock.elapsed()));
+                    if (clock.elapsed() <= deadlineMs) {
+                        meter.add(quint64(sent - last), quint64(clock.elapsed()));
+                    }
                     reply->setProperty("sent", sent);
                 }
             });
@@ -185,7 +195,9 @@ SpeedLeg SpeedTester::runStreamLeg(const char* name, bool host, bool upload, con
                 // Only a 200 reply carries test data; an error body must not count as throughput.
                 if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200) {
                     okSeen = true;
-                    meter.add(quint64(chunk.size()), quint64(clock.elapsed()));
+                    if (clock.elapsed() <= deadlineMs) {
+                        meter.add(quint64(chunk.size()), quint64(clock.elapsed()));
+                    }
                 }
             });
         }
@@ -200,8 +212,14 @@ SpeedLeg SpeedTester::runStreamLeg(const char* name, bool host, bool upload, con
                     failedStatus = status;
                     firstError = QString("HTTP %1").arg(status);
                 }
-            } else if (!stopping && reply->error() != QNetworkReply::NoError && firstError.isEmpty()) {
-                firstError = reply->errorString();
+            } else if (!stopping && reply->error() != QNetworkReply::NoError) {
+                failed = true;
+                if (firstError.isEmpty()) {
+                    firstError = reply->errorString();
+                }
+            }
+            if (status != 200 && status != 0) {
+                failed = true;
             }
             const bool again = !stopping && status == 200 && reply->error() == QNetworkReply::NoError;
             reply->deleteLater();
@@ -246,12 +264,13 @@ SpeedLeg SpeedTester::runStreamLeg(const char* name, bool host, bool upload, con
     SpeedLeg leg;
     if (cancelled) {
         leg.error = "cancelled";
-    } else if (failedStatus != 0 && !okSeen) {
+    } else if (failed) {
+        // A refused or broken connection makes the measurement untrustworthy: report it as not measured.
         leg.httpStatus = failedStatus;
         leg.error = firstError;
     } else {
         leg.mbps = meter.mbps(quint64(std::min<qint64>(clock.elapsed(), deadlineMs)));
-        leg.httpStatus = failedStatus != 0 ? failedStatus : (okSeen ? 200 : 0);
+        leg.httpStatus = okSeen ? 200 : 0;
         if (!leg.mbps) {
             leg.error = firstError.isEmpty() ? QString("no data received") : firstError;
         }

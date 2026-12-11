@@ -3027,11 +3027,9 @@ void Session::tickClipboardSync()
                             !m_Computer->isNvidiaServerSoftware;
         if (m_ClipAutoEnabled) {
             // Whatever is on the clipboard now was copied before the stream; don't send it
-            char* raw = SDL_HasClipboardText() ? SDL_GetClipboardText() : nullptr;
-            if (raw != nullptr) {
-                m_ClipLastLocal = QString::fromUtf8(raw);
-                SDL_free(raw);
-            }
+            std::string baseline;
+            takeLocalClipboardChange(m_ClipSeenGeneration, baseline);
+            m_ClipLastLocal = QString::fromStdString(baseline);
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Automatic clipboard sync is on");
         }
     }
@@ -3082,7 +3080,11 @@ void Session::tickClipboardSync()
                 m_ClipHostBaselined = true; // what the host had before the stream; don't copy it over
                 m_ClipLastHost = text;
             }
-            else if (!text.isEmpty() && text != m_ClipLastHost) {
+            else if (text.isEmpty() || text == m_ClipLastHost) {
+                m_ClipPullBackoff.noteUnchanged(); // nothing new on the host: ask less often
+            }
+            else {
+                m_ClipPullBackoff.noteActivity();
                 m_ClipLastHost = text;
                 if (text != m_ClipLastLocal) {
                     m_ClipLastLocal = text;
@@ -3105,26 +3107,52 @@ void Session::tickClipboardSync()
 
     // New local copy? Send it (text only, a size limit, never just blank space)
     const size_t kMaxSyncBytes = 1024 * 1024;
-    char* raw = SDL_HasClipboardText() ? SDL_GetClipboardText() : nullptr;
-    if (raw != nullptr) {
-        const QString local = QString::fromUtf8(raw);
-        const size_t size = strlen(raw);
-        SDL_free(raw);
+    std::string raw;
+    if (takeLocalClipboardChange(m_ClipSeenGeneration, raw)) {
+        const QString local = QString::fromStdString(raw);
         if (local != m_ClipLastLocal) {
             m_ClipLastLocal = local;
-            if (!local.trimmed().isEmpty() && size <= kMaxSyncBytes) {
+            if (!local.trimmed().isEmpty() && raw.size() <= kMaxSyncBytes) {
+                m_ClipPullBackoff.noteActivity();
                 startAutoClipboardOp(false, local);
                 return;
             }
         }
     }
 
-    // Otherwise look at the host's clipboard every couple of seconds
+    // Otherwise look at the host's clipboard: every 2 seconds after activity, backing off to
+    // every 8 seconds while nothing changes
     const unsigned int now = SDL_GetTicks();
     if (now - m_ClipNextPull < 0x80000000u) {
-        m_ClipNextPull = now + 2000;
+        m_ClipNextPull = now + m_ClipPullBackoff.intervalMs();
         startAutoClipboardOp(true, QString());
     }
+}
+
+bool Session::takeLocalClipboardChange(quint64& seenGeneration, std::string& text)
+{
+    const unsigned int now = SDL_GetTicks();
+    if (m_LocalClipGate.shouldRead(now)) {
+        m_LocalClipGate.markRead(now);
+        std::string current;
+        if (SDL_HasClipboardText()) {
+            char* raw = SDL_GetClipboardText();
+            if (raw != nullptr) {
+                current = raw;
+                SDL_free(raw);
+            }
+        }
+        if (current != m_LocalClipText || m_LocalClipGeneration == 0) {
+            m_LocalClipText = std::move(current);
+            m_LocalClipGeneration++;
+        }
+    }
+    if (seenGeneration == m_LocalClipGeneration) {
+        return false;
+    }
+    seenGeneration = m_LocalClipGeneration;
+    text = m_LocalClipText;
+    return true;
 }
 
 bool Session::takePulledClipboard(QString& text)
@@ -3671,21 +3699,23 @@ void Session::exec()
                 }
             }
         }
-        tickClipboardSync();
-        tickAutoBitrate();
+        if (m_HousekeepingGate.due(SDL_GetTicks())) {
+            tickClipboardSync();
+            tickAutoBitrate();
 
-        // Expire short-lived button messages ("Sent: Alt+Tab")
-        if (m_ShortcutMenu != nullptr) {
-            m_ShortcutMenu->tick();
+            // Expire short-lived button messages ("Sent: Alt+Tab")
+            if (m_ShortcutMenu != nullptr) {
+                m_ShortcutMenu->tick();
 
-            std::string uploadMessage;
-            unsigned int uploadMessageMs = 0;
-            QString pulledClipboard;
-            if (takePulledClipboard(pulledClipboard)) {
-                SDL_SetClipboardText(pulledClipboard.toUtf8().constData());
-            }
-            if (takeUploadMessage(uploadMessage, uploadMessageMs)) {
-                m_ShortcutMenu->showTransient(uploadMessage, uploadMessageMs);
+                std::string uploadMessage;
+                unsigned int uploadMessageMs = 0;
+                QString pulledClipboard;
+                if (takePulledClipboard(pulledClipboard)) {
+                    SDL_SetClipboardText(pulledClipboard.toUtf8().constData());
+                }
+                if (takeUploadMessage(uploadMessage, uploadMessageMs)) {
+                    m_ShortcutMenu->showTransient(uploadMessage, uploadMessageMs);
+                }
             }
         }
 
@@ -3721,6 +3751,11 @@ void Session::exec()
             continue;
         }
 #endif
+        if (event.type == SDL_CLIPBOARDUPDATE) {
+            // Read the clipboard only when it changes (see takeLocalClipboardChange())
+            m_LocalClipGate.noteChanged();
+        }
+
         // The response must be explicit. Ordinary input while the confirmation
         // is displayed does not dismiss it or reach the host.
         if (idlePrompt.visible()) {

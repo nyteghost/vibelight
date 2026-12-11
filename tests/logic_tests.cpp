@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 static int g_failures = 0;
 
@@ -335,6 +336,97 @@ static void testHostProfileBounds()
     CHECK(!(HostProfile{1920, 1080, 60, 150001, false}.valid()));
 }
 
+static void testIntervalGate()
+{
+    using vibelight::IntervalGate;
+    IntervalGate gate(10);
+    CHECK(gate.due(1000));          // first call always runs
+    CHECK(!gate.due(1000));
+    CHECK(!gate.due(1009));
+    CHECK(gate.due(1010));
+    CHECK(!gate.due(1015));
+    CHECK(gate.due(1100));          // a long gap runs once, not to catch up
+    CHECK(!gate.due(1101));
+    IntervalGate wrap(10);
+    CHECK(wrap.due(0xfffffffau));
+    CHECK(!wrap.due(0xffffffffu));
+    CHECK(wrap.due(4u));            // SDL_GetTicks() wrapped
+}
+
+static void testClipboardChangeGate()
+{
+    using vibelight::ClipboardChangeGate;
+    // Before SDL has reported any clipboard event: first read at once, then a slow fallback poll.
+    ClipboardChangeGate gate(2000);
+    CHECK(gate.shouldRead(100));
+    gate.markRead(100);
+    CHECK(!gate.shouldRead(600));
+    CHECK(!gate.shouldRead(2099));
+    CHECK(gate.shouldRead(2100));
+    gate.markRead(2100);
+    // A change event means a read on the next pass...
+    gate.noteChanged();
+    CHECK(gate.shouldRead(2101));
+    gate.markRead(2101);
+    // ...and from then on, only events trigger reads; no more polling.
+    CHECK(!gate.shouldRead(2102));
+    CHECK(!gate.shouldRead(60000));
+    gate.noteChanged();
+    CHECK(gate.shouldRead(60001));
+    gate.markRead(60001);
+    CHECK(!gate.shouldRead(120000));
+}
+
+static void testClipboardPullBackoff()
+{
+    using vibelight::ClipboardPullBackoff;
+    ClipboardPullBackoff backoff(2000, 8000);
+    CHECK(backoff.intervalMs() == 2000);
+    backoff.noteUnchanged();
+    CHECK(backoff.intervalMs() == 4000);
+    backoff.noteUnchanged();
+    CHECK(backoff.intervalMs() == 8000);
+    backoff.noteUnchanged();
+    CHECK(backoff.intervalMs() == 8000);   // capped
+    backoff.noteActivity();                 // host changed, or we copied something
+    CHECK(backoff.intervalMs() == 2000);
+}
+
+static bool sameSteps(const std::vector<vibelight::TypingStep>& got, const std::vector<vibelight::TypingStep>& want)
+{
+    if (got.size() != want.size()) return false;
+    for (size_t i = 0; i < got.size(); i++) {
+        if (got[i].kind != want[i].kind || got[i].vk != want[i].vk || got[i].shift != want[i].shift ||
+            got[i].text != want[i].text) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void testPlanKeyTyping()
+{
+    using vibelight::TypingStep;
+    using vibelight::planKeyTyping;
+    const auto key = [](unsigned short vk, bool shift) { return TypingStep{TypingStep::Key, vk, shift, {}}; };
+    const auto text = [](const char* utf8) { return TypingStep{TypingStep::Text, 0, false, utf8}; };
+
+    CHECK(planKeyTyping("", 0).empty());
+    const char ab[] = "aB";
+    CHECK(sameSteps(planKeyTyping(ab, 2), {key(0x41, false), key(0x42, true)}));
+    // CRLF is one Enter press
+    const char crlf[] = "a\r\nb";
+    CHECK(sameSteps(planKeyTyping(crlf, 4), {key(0x41, false), key(0x0D, false), key(0x42, false)}));
+    // Non-ASCII characters are sent whole (2-4 byte UTF-8 sequences), never split
+    const char accent[] = "e\xC3\xA9!";
+    CHECK(sameSteps(planKeyTyping(accent, 4), {key(0x45, false), text("\xC3\xA9"), key(0x31, true)}));
+    const char emoji[] = "\xF0\x9F\x98\x80";
+    CHECK(sameSteps(planKeyTyping(emoji, 4), {text("\xF0\x9F\x98\x80")}));
+    // A control character with no key is sent as text
+    const char bell[] = "\x07";
+    CHECK(sameSteps(planKeyTyping(bell, 1), {text("\x07")}));
+}
+
 int main()
 {
     testHostProfileBounds();
@@ -345,6 +437,10 @@ int main()
     testAutoBitrateAcknowledgment();
     testAnalyzeConnection();
     testHotkey();
+    testIntervalGate();
+    testClipboardChangeGate();
+    testClipboardPullBackoff();
+    testPlanKeyTyping();
 
     if (g_failures == 0) {
         std::printf("All logic tests passed\n");

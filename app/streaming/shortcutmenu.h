@@ -265,7 +265,7 @@ private:
 
     // Clipboard history, newest first
     std::vector<std::string> m_ClipHistory;
-    unsigned int m_LastClipPoll = 0;
+    quint64 m_ClipSeenGeneration = 0;   // last local clipboard change added to the history
     // Off stops recording copies (passwords included) in the menu; remembered between streams
     bool m_ClipHistoryEnabled = true;
 

@@ -11,6 +11,7 @@
 #include <memory>
 #include <atomic>
 #include "streaming/sessionbitrate.h"
+#include "streaming/vibelight_logic.h"
 #include <QQuickWindow>
 
 #include <atomic>
@@ -225,6 +226,10 @@ public:
 
     // Optional automatic clipboard sync (text only, both directions); see tickClipboardSync()
     void tickClipboardSync();
+
+    // The local clipboard text, shared by clipboard history and automatic sync so it is read
+    // once per change. Returns true and fills text when it changed since seenGeneration.
+    bool takeLocalClipboardChange(quint64& seenGeneration, std::string& text);
 
     // Optional automatic bitrate control while streaming; see tickAutoBitrate()
     void tickAutoBitrate();
@@ -479,7 +484,17 @@ private:
     int m_ClipFailures = 0;
     unsigned int m_ClipNextPull = 0;
     unsigned int m_ClipNextCheck = 0;
+    vibelight::ClipboardPullBackoff m_ClipPullBackoff{2000, 8000};
+    quint64 m_ClipSeenGeneration = 0;
     QString m_ClipLastLocal;
+    // SDL_CLIPBOARDUPDATE marks the local clipboard changed; until SDL proves it sends that
+    // event, fall back to reading it every 2 seconds.
+    vibelight::ClipboardChangeGate m_LocalClipGate{2000};
+    std::string m_LocalClipText;
+    quint64 m_LocalClipGeneration = 0;
+    // Per-loop-pass housekeeping (clipboard, bitrate, menu timers) runs at most every 10 ms,
+    // not once per input event.
+    vibelight::IntervalGate m_HousekeepingGate{10};
     QString m_ClipLastHost;
     std::shared_ptr<UploadState> m_Upload = std::make_shared<UploadState>();
     int m_MouseEmulationRefCount;

@@ -9,6 +9,12 @@
 #include "steamcontroller/steamcontrollersdl.h"
 
 #include <memory>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
+
+#include "streaming/vibelight_logic.h"
 
 class SteamControllerHost;
 class SteamControllerLink;
@@ -184,6 +190,16 @@ public:
     void typeText(const char* utf8, size_t length);
 
 private:
+    // Text typed as key presses is sent from this worker, paced so the host's input queue
+    // keeps up, instead of sleeping on the SDL event thread (2000 characters took ~4 s).
+    void typingWorker();
+    void stopTypingWorker();
+    std::thread m_TypingThread;
+    std::mutex m_TypingLock;
+    std::condition_variable m_TypingWake;
+    std::deque<vibelight::TypingStep> m_TypingQueue;
+    bool m_TypingStop = false;
+
     GamepadState*
     findStateForGamepad(SDL_JoystickID id);
 

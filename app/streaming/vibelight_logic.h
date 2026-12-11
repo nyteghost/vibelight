@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cmath>
 #include <string>
+#include <vector>
 
 namespace vibelight {
 
@@ -78,6 +79,117 @@ inline bool asciiToKey(char c, unsigned short& vk, bool& shift)
     if (c == '\t') { vk = 0x09; return true; }
 
     return false;
+}
+
+// Runs something at most once per interval on the SDL event loop, which can spin once per
+// input event (thousands per second with a high-rate mouse). Safe across SDL_GetTicks() wrap.
+class IntervalGate
+{
+public:
+    explicit IntervalGate(std::uint32_t intervalMs) : m_Interval(intervalMs) {}
+
+    bool due(std::uint32_t now)
+    {
+        if (m_Started && now - m_Last < m_Interval) {
+            return false;
+        }
+        m_Started = true;
+        m_Last = now;
+        return true;
+    }
+
+private:
+    std::uint32_t m_Interval;
+    std::uint32_t m_Last = 0;
+    bool m_Started = false;
+};
+
+// Decides when to read the local clipboard. Reading it copies the whole text and, on X11,
+// waits on the clipboard owner, so it should happen only when SDL reports a change
+// (SDL_CLIPBOARDUPDATE). Until the first such event proves the platform sends them, fall
+// back to a slow poll so external copies are still noticed.
+class ClipboardChangeGate
+{
+public:
+    explicit ClipboardChangeGate(std::uint32_t fallbackPollMs) : m_FallbackPollMs(fallbackPollMs) {}
+
+    void noteChanged()
+    {
+        m_EventsSeen = true;
+        m_Dirty = true;
+    }
+
+    bool shouldRead(std::uint32_t now) const
+    {
+        if (m_Dirty) return true;
+        return !m_EventsSeen && now - m_LastRead >= m_FallbackPollMs;
+    }
+
+    void markRead(std::uint32_t now)
+    {
+        m_Dirty = false;
+        m_LastRead = now;
+    }
+
+private:
+    std::uint32_t m_FallbackPollMs;
+    std::uint32_t m_LastRead = 0;
+    bool m_Dirty = true;        // read once at the start of the stream
+    bool m_EventsSeen = false;
+};
+
+// How often automatic clipboard sync asks the host for its clipboard. Each request is a new
+// HTTPS connection and, on a Linux host, a helper process, so back off while nothing changes.
+class ClipboardPullBackoff
+{
+public:
+    ClipboardPullBackoff(std::uint32_t minMs, std::uint32_t maxMs) : m_Min(minMs), m_Max(maxMs), m_Current(minMs) {}
+
+    std::uint32_t intervalMs() const { return m_Current; }
+    void noteUnchanged() { m_Current = (std::min)(m_Max, m_Current * 2); }
+    void noteActivity() { m_Current = m_Min; }
+
+private:
+    std::uint32_t m_Min;
+    std::uint32_t m_Max;
+    std::uint32_t m_Current;
+};
+
+// One step of typing text as key presses: a US-layout key (with Shift if needed), or a
+// character with no key, sent as UTF-8 text.
+struct TypingStep {
+    enum Kind { Key, Text } kind;
+    unsigned short vk;
+    bool shift;
+    std::string text;
+};
+
+// Plans how to type UTF-8 text as key presses. A CRLF is one Enter; non-ASCII characters
+// (1-4 bytes) are never split.
+inline std::vector<TypingStep> planKeyTyping(const char* utf8, size_t length)
+{
+    std::vector<TypingStep> steps;
+    for (size_t i = 0; i < length; ) {
+        const unsigned char c = (unsigned char)utf8[i];
+        if (c == '\r' && i + 1 < length && utf8[i + 1] == '\n') {
+            i++;
+            continue;
+        }
+        unsigned short vk = 0;
+        bool shift = false;
+        if (c < 0x80 && asciiToKey((char)c, vk, shift)) {
+            steps.push_back(TypingStep{TypingStep::Key, vk, shift, {}});
+            i++;
+            continue;
+        }
+        size_t len = 1;
+        while (i + len < length && ((unsigned char)utf8[i + len] & 0xC0) == 0x80 && len < 4) {
+            len++;
+        }
+        steps.push_back(TypingStep{TypingStep::Text, 0, false, std::string(utf8 + i, len)});
+        i += len;
+    }
+    return steps;
 }
 
 // The bitrate (in whole Mbps) to suggest after a connection check.

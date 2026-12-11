@@ -266,42 +266,71 @@ void SdlInputHandler::typeText(const char* utf8, size_t length)
         return;
     }
 
-    const unsigned short VK_LSHIFT_CODE = 0xA0;
-
-    for (size_t i = 0; i < length; ) {
-        unsigned char c = (unsigned char)utf8[i];
-
-        // A CRLF is one Enter press
-        if (c == '\r' && i + 1 < length && utf8[i + 1] == '\n') {
-            i++;
-            continue;
+    auto steps = vibelight::planKeyTyping(utf8, length);
+    if (steps.empty()) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_TypingLock);
+        if (m_TypingStop) {
+            return;
         }
+        for (auto& step : steps) {
+            m_TypingQueue.push_back(std::move(step));
+        }
+        if (!m_TypingThread.joinable()) {
+            m_TypingThread = std::thread(&SdlInputHandler::typingWorker, this);
+        }
+    }
+    m_TypingWake.notify_one();
+}
 
-        unsigned short vk = 0;
-        bool shift = false;
-        if (c < 0x80 && vibelight::asciiToKey((char)c, vk, shift)) {
-            if (shift) {
+void SdlInputHandler::typingWorker()
+{
+    const unsigned short VK_LSHIFT_CODE = 0xA0;
+    std::unique_lock<std::mutex> lock(m_TypingLock);
+    for (;;) {
+        m_TypingWake.wait(lock, [this] { return m_TypingStop || !m_TypingQueue.empty(); });
+        if (m_TypingStop) {
+            return;
+        }
+        const vibelight::TypingStep step = std::move(m_TypingQueue.front());
+        m_TypingQueue.pop_front();
+        lock.unlock();
+
+        if (step.kind == vibelight::TypingStep::Key) {
+            if (step.shift) {
                 LiSendKeyboardEvent2((short)(VK_LSHIFT_CODE | 0x8000), KEY_ACTION_DOWN, MODIFIER_SHIFT, 0);
             }
-            LiSendKeyboardEvent2((short)(vk | 0x8000), KEY_ACTION_DOWN, shift ? MODIFIER_SHIFT : 0, 0);
-            LiSendKeyboardEvent2((short)(vk | 0x8000), KEY_ACTION_UP, shift ? MODIFIER_SHIFT : 0, 0);
-            if (shift) {
+            LiSendKeyboardEvent2((short)(step.vk | 0x8000), KEY_ACTION_DOWN, step.shift ? MODIFIER_SHIFT : 0, 0);
+            LiSendKeyboardEvent2((short)(step.vk | 0x8000), KEY_ACTION_UP, step.shift ? MODIFIER_SHIFT : 0, 0);
+            if (step.shift) {
                 LiSendKeyboardEvent2((short)(VK_LSHIFT_CODE | 0x8000), KEY_ACTION_UP, 0, 0);
             }
-            i++;
-
-            // Don't overrun the host's input queue on long text
-            SDL_Delay(2);
         }
         else {
-            // Not on a US keyboard: send this one character (1-4 bytes) as Unicode
-            size_t len = 1;
-            while (i + len < length && ((unsigned char)utf8[i + len] & 0xC0) == 0x80 && len < 4) {
-                len++;
-            }
-            LiSendUtf8TextEvent(utf8 + i, (unsigned int)len);
-            i += len;
+            LiSendUtf8TextEvent(step.text.data(), (unsigned int)step.text.size());
         }
+
+        lock.lock();
+        // Don't overrun the host's input queue on long text; a stop request ends the wait early
+        if (step.kind == vibelight::TypingStep::Key &&
+            m_TypingWake.wait_for(lock, std::chrono::milliseconds(2), [this] { return m_TypingStop; })) {
+            return;
+        }
+    }
+}
+
+void SdlInputHandler::stopTypingWorker()
+{
+    {
+        std::lock_guard<std::mutex> lock(m_TypingLock);
+        m_TypingStop = true;
+        m_TypingQueue.clear();
+    }
+    m_TypingWake.notify_all();
+    if (m_TypingThread.joinable()) {
+        m_TypingThread.join();
     }
 }
 

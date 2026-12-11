@@ -635,26 +635,17 @@ void ShortcutMenu::addClipboardColumn()
 
 void ShortcutMenu::pollClipboard()
 {
-    const unsigned int now = SDL_GetTicks();
-    if (m_LastClipPoll != 0 && now - m_LastClipPoll < 700) {
-        return;
-    }
-    m_LastClipPoll = now != 0 ? now : 1;
-
     if (!m_ClipHistoryEnabled) {
         return;
     }
 
-    if (!SDL_HasClipboardText()) {
+    // The session reads the clipboard once per change (SDL_CLIPBOARDUPDATE) and shares it
+    // with automatic clipboard sync; nothing is read here.
+    Session* session = Session::get();
+    std::string text;
+    if (session == nullptr || !session->takeLocalClipboardChange(m_ClipSeenGeneration, text)) {
         return;
     }
-
-    char* raw = SDL_GetClipboardText();
-    if (raw == nullptr) {
-        return;
-    }
-    std::string text(raw);
-    SDL_free(raw);
 
     if (text.find_first_not_of(" \t\r\n") == std::string::npos) {
         return;

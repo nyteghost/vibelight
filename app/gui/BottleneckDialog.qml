@@ -5,7 +5,6 @@ import QtQuick.Layouts 1.3
 NavigableDialog {
     id: bottleneckDialog
     property var profileModel
-    property int pcIndex: -1
     property string hostId: ""
     property string hostName: ""
     property bool running: false
@@ -21,10 +20,9 @@ NavigableDialog {
     closePolicy: Popup.CloseOnEscape
 
     function start(index, name) {
-        var profile = profileModel.profileForComputer(index)
-        if (!profile.uuid) return
-        pcIndex = index
-        hostId = profile.uuid
+        var uuid = profileModel.uuidAt(index)
+        if (!uuid) return
+        hostId = uuid
         hostName = name
         speeds = null
         saveMessage = ""
@@ -32,6 +30,7 @@ NavigableDialog {
         progress = qsTr("Starting…")
         running = true
         open()
+        closeButton.forceActiveFocus()
         profileModel.findBottleneckForComputer(index)
     }
 
@@ -50,7 +49,14 @@ NavigableDialog {
     }
 
     function useForThisPc() {
-        var values = profileModel.profileForComputer(pcIndex)
+        // The list may have changed during the test: resolve the PC from its uuid now.
+        var index = profileModel.indexOfUuid(hostId)
+        if (index < 0) {
+            saveFailed = true
+            saveMessage = qsTr("This PC is no longer in the list.")
+            return
+        }
+        var values = profileModel.profileForComputer(index)
         values.bitrateKbps = speeds.suggestedMbps * 1000
         var error = profileModel.saveProfileForComputer(hostId, values, true)
         saveFailed = error.length > 0
@@ -163,6 +169,7 @@ NavigableDialog {
 
     footer: DialogButtonBox {
         Button {
+            id: closeButton
             text: bottleneckDialog.running ? qsTr("Cancel") : qsTr("Close")
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
         }

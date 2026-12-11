@@ -191,6 +191,7 @@ SOURCES += \
     backend/identitymanager.cpp \
     backend/nvcomputer.cpp \
     backend/nvhttp.cpp \
+    backend/speedtest.cpp \
     backend/pyrowaveudpprobe.cpp \
     backend/nvpairingmanager.cpp \
     backend/computermanager.cpp \
@@ -268,6 +269,7 @@ HEADERS += \
     backend/nvcomputer.h \
     backend/framelimitercapabilities.h \
     backend/nvhttp.h \
+    backend/speedtest.h \
     backend/poweractions.h \
     backend/launchwarning.h \
     backend/pyrowaveudpprobe.h \

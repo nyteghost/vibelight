@@ -1,0 +1,48 @@
+#pragma once
+
+#include <QObject>
+#include <QSslCertificate>
+#include <QString>
+#include <QUrl>
+#include <atomic>
+#include <optional>
+
+struct SpeedLeg
+{
+    std::optional<double> mbps;
+    int httpStatus = 0;
+    QString error;
+};
+
+// Measures network legs for the bitrate bottleneck check. Every leg is a blocking call meant for
+// a worker thread: it creates its own QNetworkAccessManager and QEventLoop in the calling thread.
+// cancel() is safe to call from any thread.
+class SpeedTester : public QObject
+{
+    Q_OBJECT
+
+public:
+    // serverCert is the host's pinned certificate, used the same way NvHTTP uses it.
+    SpeedTester(QUrl hostHttpsBase, QString uniqueId, QSslCertificate serverCert);
+
+    SpeedLeg hostDown(int seconds = 6, int connections = 4);
+    SpeedLeg hostUp(int seconds = 6, int connections = 4);
+    // Returns false if the request failed (status != 200 or unreadable reply); httpStatus is set on both legs.
+    bool hostInternet(SpeedLeg& up, SpeedLeg& down);
+    SpeedLeg cloudflareDown(int seconds = 6, int connections = 4);
+    SpeedLeg cloudflareUp(int seconds = 6, int connections = 4);
+
+    void cancel() { m_Cancel = true; }
+
+private:
+    SpeedLeg runStreamLeg(const char* name, bool host, bool upload, const QUrl& url,
+                          const QByteArray& body, int seconds, int connections);
+    QUrl hostUrl(const QString& path, const QString& extraQuery = QString()) const;
+    const QByteArray& hostUploadBody();
+
+    QUrl m_HostBase;
+    QString m_UniqueId;
+    QSslCertificate m_ServerCert;
+    QByteArray m_HostUploadBody;
+    std::atomic<bool> m_Cancel{false};
+};

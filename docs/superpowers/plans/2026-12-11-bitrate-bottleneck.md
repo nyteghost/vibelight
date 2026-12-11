@@ -47,15 +47,16 @@
   - `constexpr std::uint64_t down_max_bytes = 256ull << 20; constexpr std::uint64_t up_max_bytes = 16ull << 20;`
   - `std::optional<std::uint64_t> parse_down_bytes(std::string_view arg);` — empty/non-numeric/0/negative → `nullopt`; above cap → cap.
   - `enum class admission_e { ok, busy, streaming };`
-  - `class admission_t { public: admission_e try_begin(std::size_t active_sessions); void end(); };` — thread-safe (`std::atomic_bool`); `streaming` wins over `busy`.
+  - `class admission_t { public: admission_e try_begin(std::size_t active_sessions, const std::string &client_id); void end(const std::string &client_id); };` — thread-safe (mutex). A test belongs to one client: while it holds requests open, more requests from the **same** client are admitted (reference count, since Vibelight opens 4 connections at once); another client gets `busy`. `streaming` wins over `busy`. `end` with a client that holds nothing is a no-op.
   - `admission_t &admission();` — process-wide instance.
   - `class rate_meter_t { public: rate_meter_t(std::chrono::steady_clock::time_point start, std::chrono::milliseconds warmup); void add(std::uint64_t bytes, std::chrono::steady_clock::time_point now); std::optional<double> mbps(std::chrono::steady_clock::time_point now) const; };` — counts only bytes after `start + warmup`; if none, falls back to all bytes over the whole window; `nullopt` when there are no bytes at all.
   - `const std::array<char, 64 * 1024> &payload();` — filled once with random bytes (`std::mt19937_64`).
 
 - [ ] **Step 1: Write the failing tests** in `tests/unit/test_speedtest.cpp`:
   - `ParseDownBytes`: `"1048576"→1048576`, `""→nullopt`, `"0"→nullopt`, `"-5"→nullopt`, `"abc"→nullopt`, `"999999999999"→down_max_bytes`.
-  - `AdmissionStreamingWins`: `try_begin(1)==streaming`; `try_begin(0)==ok`; a second `try_begin(0)==busy`; `try_begin(1)` while busy `==streaming`.
-  - `AdmissionReleasesOnEnd`: after `end()`, `try_begin(0)==ok`.
+  - `AdmissionStreamingWins`: `try_begin(1,"a")==streaming`; `try_begin(0,"a")==ok`; `try_begin(0,"b")==busy`; `try_begin(1,"b")==streaming`.
+  - `AdmissionSameClientShares`: `try_begin(0,"a")` four times all `ok`; `try_begin(0,"b")==busy` until `end("a")` has been called four times, then `ok`.
+  - `AdmissionReleasesOnEnd`: `try_begin(0,"a")`, `end("a")`, then `try_begin(0,"b")==ok`; `end("zzz")` on a client holding nothing changes nothing.
   - `RateMeterIgnoresWarmup`: start t0, warmup 1 s; `add(10'000'000, t0+500ms)`, `add(6'000'000, t0+2s)`, `add(6'000'000, t0+3s)`; `mbps(t0+3s)` ≈ `12e6*8/2/1e6 = 48.0` (±0.01).
   - `RateMeterFallsBackWhenOnlyWarmup`: only `add(1'000'000, t0+500ms)`; `mbps(t0+2s)` ≈ `4.0`.
   - `RateMeterNoBytes`: `mbps(t0+6s) == nullopt`.
@@ -79,13 +80,13 @@
 
 - [ ] **Step 1: Write the failing test.** A source-contract script, like the existing component tests, that reads `src/nvhttp.cpp` and asserts:
   - both routes are registered on `https_server`;
-  - the bodies of `speedTestDown`/`speedTestUp` (extracted with a `method()` helper like `test_kms_encoder_tiers.py`) each contain `has_client_perm(`, `PERM::_allow_view`, `speedtest::admission().try_begin(rtsp_stream::get_all_session_uuids().size())`, `client_error_conflict` and `client_error_too_many_requests`;
+  - the bodies of `speedTestDown`/`speedTestUp` (extracted with a `method()` helper like `test_kms_encoder_tiers.py`) each contain `has_client_perm(`, `PERM::_allow_view`, `speedtest::admission().try_begin(rtsp_stream::get_all_session_uuids().size(),`, `client_error_conflict` and `client_error_too_many_requests`;
   - `speedTestUp` checks `request->content.size() > speedtest::up_max_bytes` before reading the body;
   - `speedTestDown` sends with `response->send(` and sets `Content-Length`.
 - [ ] **Step 2: Run, see it fail.** `ctest --test-dir build -R speedtest_routes --output-on-failure` → `ValueError`/assertion: `speedTestDown` not found.
 - [ ] **Step 3: Implement** both handlers:
-  - `down`: 400 on a bad `bytes`, 409/429 from admission, then stream `payload()` chunks with a `std::shared_ptr` state like `host_file_stream_t`. Call `admission().end()` when the last chunk is sent or a send fails (a state destructor is the simplest place).
-  - `up`: admission, 413 if over the cap, otherwise reply `200` with body `{"bytes":N}` and `end()`.
+  - `down`: 400 on a bad `bytes`, 409/429 from admission, then stream `payload()` chunks with a `std::shared_ptr` state like `host_file_stream_t`. Call `admission().end(client_id)` when the last chunk is sent or a send fails (a state destructor is the simplest place).
+  - `up`: admission, 413 if over the cap, otherwise reply `200` with body `{"bytes":N}` and `end(client_id)`.
   - One `BOOST_LOG(info)` line per request: client name, direction and bytes.
 - [ ] **Step 4: Run, see it pass**, then `ninja -C build` → Expected: build succeeds and the routes test passes.
 - [ ] **Step 5: Commit** `feat(speedtest): add host down/up speed-test endpoints`
@@ -102,10 +103,10 @@
   - `using transfer_fn = std::function<void(bool upload, std::chrono::steady_clock::time_point deadline, const std::function<void(std::uint64_t)> &on_bytes)>;`
   - `internet_result_t run_internet_test(const transfer_fn &transfer, std::chrono::seconds per_direction = std::chrono::seconds(6));` — runs download then upload. Each gets a `rate_meter_t` with a 1 s warm-up, and a direction with no bytes gets an `error` mentioning it.
   - `speedtest::transfer_fn curl_speedtest_transfer();` in `src/nvhttp.cpp` (keeps `speedtest.cpp` free of curl) — real libcurl: download from `__down?bytes=100000000` with a write callback that calls `on_bytes`; upload POSTs `payload()` repeatedly to `__up` with a read callback that counts bytes. Both stop through `CURLOPT_XFERINFOFUNCTION` returning non-zero after `deadline`. User agent `Vibebeam-speedtest`.
-  - Route `GET ^/actions/speedtest/internet$` → `speedTestInternet`: perm + admission as in Task 2. It runs `run_internet_test(curl_transfer())` on a `std::thread` (detached) and writes the JSON response from that thread, calling `admission().end()` after.
+  - Route `GET ^/actions/speedtest/internet$` → `speedTestInternet`: perm + admission as in Task 2. It runs `run_internet_test(curl_transfer())` on a `std::thread` (detached) and writes the JSON response from that thread, calling `admission().end(client_id)` after.
 
 - [ ] **Step 1: Write the failing tests:**
-  - `InternetTestUsesFakeTransfer` with `per_direction = std::chrono::seconds(2)`: the fake sleeps 1.1 s, reports 12'000'000 bytes, then sleeps until `deadline` for download; it reports nothing for upload. Expect `down_mbps` within 15% of `12e6*8/0.9/1e6 ≈ 106.7`, `up_mbps == nullopt`, and `error` containing `"upload"`.
+  - `InternetTestUsesFakeTransfer` with `per_direction = std::chrono::seconds(2)`: the fake sleeps 1.1 s, reports 12'000'000 bytes, then sleeps until `deadline` for download; it reports nothing for upload. Expect `down_mbps` within 15% of `12e6*8/1.0/1e6 = 96.0` (the window after warm-up is 1 s), `up_mbps == nullopt`, and `error` containing `"upload"`.
   - Routes test: `speedTestInternet` registered and contains the same perm/admission strings plus `std::thread`.
 - [ ] **Step 2: Run, see it fail** (unknown `run_internet_test`).
 - [ ] **Step 3: Implement** `run_internet_test` in `speedtest.cpp`, and `curl_speedtest_transfer()` plus the handler and route in `nvhttp.cpp`.

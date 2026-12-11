@@ -335,6 +335,7 @@ static void testHostProfileBounds()
     CHECK(!(HostProfile{1920, 1080, 10000, 20000, false}.valid()));
     CHECK(!(HostProfile{1920, 1080, 60, 499, false}.valid()));
     CHECK(!(HostProfile{1920, 1080, 60, 150001, false}.valid()));
+    CHECK(vibelight::MaxProfileBitrateKbps == 150000);
 }
 
 static void testIntervalGate()
@@ -499,6 +500,15 @@ static void testBottleneckMostlyRoute()
     CHECK(v.suggestedMbps == 240);
 }
 
+static void testBottleneckSlowPathStillSuggests()
+{
+    vibelight::BottleneckInputs in;
+    in.homeToWork = 5; in.homeUp = 500; in.workDown = 500;
+    CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 1);   // measured but under 6.25 Mbps: minimum useful value
+    in.homeToWork = 6.25;
+    CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 5);
+}
+
 static void testBottleneckNoPath()
 {
     vibelight::BottleneckInputs in;
@@ -554,6 +564,7 @@ int main()
     testBottleneckWorkDownload();
     testBottleneckRoute();
     testBottleneckMostlyRoute();
+    testBottleneckSlowPathStillSuggests();
     testBottleneckNoPath();
     testBottleneckOneEdgeMissing();
     testBottleneckNoEdges();

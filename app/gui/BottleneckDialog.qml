@@ -57,10 +57,16 @@ NavigableDialog {
             return
         }
         var values = profileModel.profileForComputer(index)
-        values.bitrateKbps = speeds.suggestedMbps * 1000
+        // A profile can't hold more than its maximum, so a faster path is capped rather than refused.
+        var wantedKbps = speeds.suggestedMbps * 1000
+        var maxKbps = speeds.maxBitrateKbps
+        var capped = wantedKbps > maxKbps
+        values.bitrateKbps = capped ? maxKbps : wantedKbps
         var error = profileModel.saveProfileForComputer(hostId, values, true)
         saveFailed = error.length > 0
-        saveMessage = saveFailed ? error : qsTr("Saved for this PC.")
+        saveMessage = saveFailed ? error
+                    : capped ? qsTr("Saved for this PC (capped at %1 Mbps).").arg(Math.round(maxKbps / 1000))
+                    : qsTr("Saved for this PC.")
     }
 
     onClosed: {

@@ -33,6 +33,7 @@ public:
     SpeedLeg cloudflareUp(int seconds = 6, int connections = 4);
 
     void cancel() { m_Cancel = true; }
+    bool isCancelled() const { return m_Cancel; }
 
 private:
     SpeedLeg runStreamLeg(const char* name, bool host, bool upload, const QUrl& url,

@@ -19,6 +19,12 @@
 ComputerModel::ComputerModel(QObject* object)
     : QAbstractListModel(object) {}
 
+ComputerModel::~ComputerModel()
+{
+    // Quitting mid-test must not leave the worker sending traffic.
+    cancelBottleneck();
+}
+
 void ComputerModel::initialize(ComputerManager* computerManager)
 {
     m_ComputerManager = computerManager;
@@ -565,6 +571,7 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
             QString note;
             if (status == 404) note = ComputerModel::tr("Update Vibebeam on the host to test the home end.");
             else if (status == 409) note = ComputerModel::tr("A stream is open on this host. Close it and try again.");
+            else if (status == 403) note = ComputerModel::tr("This host doesn't let this client run the test.");
             else if (status == 429) note = ComputerModel::tr("Another speed test is running on this host.");
             if (!note.isEmpty()) {
                 hostNote = note;
@@ -572,15 +579,20 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
             }
         };
 
+        // After cancel() no further leg may start: the generation guard drops the results anyway.
+        if (tester->isCancelled()) return;
         progress(ComputerModel::tr("Testing work internet…"));
         in.workDown = tester->cloudflareDown().mbps;
+        if (tester->isCancelled()) return;
         in.workUp = tester->cloudflareUp().mbps;
+        if (tester->isCancelled()) return;
 
         progress(ComputerModel::tr("Testing home → work…"));
         SpeedLeg leg = tester->hostDown();
         in.homeToWork = leg.mbps;
         checkHost(leg.httpStatus);
 
+        if (tester->isCancelled()) return;
         if (!skipHost) {
             progress(ComputerModel::tr("Testing work → home…"));
             leg = tester->hostUp();
@@ -588,6 +600,7 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
             checkHost(leg.httpStatus);
         }
 
+        if (tester->isCancelled()) return;
         if (!skipHost) {
             progress(ComputerModel::tr("Testing home internet…"));
             SpeedLeg up, down;
@@ -609,6 +622,7 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
         result["hostNote"] = hostNote;
         result["verdict"] = QString::fromStdString(verdict.text);
         result["suggestedMbps"] = verdict.suggestedMbps;
+        result["maxBitrateKbps"] = vibelight::MaxProfileBitrateKbps;
         result["uuid"] = computerUuid;
 
         qInfo() << "[speedtest] bottleneck check finished";

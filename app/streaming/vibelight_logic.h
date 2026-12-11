@@ -433,7 +433,7 @@ struct BottleneckVerdict
     enum Limit { NotMeasured, HomeUpload, WorkDownload, Route, MostlyRoute };
     Limit limit = NotMeasured;
     std::string text;
-    int suggestedMbps = 0;   // 0 when homeToWork is missing
+    int suggestedMbps = 0;   // 0 when homeToWork is missing; at least 1 once it was measured
 };
 
 // Says what caps the stream bitrate: the home upload, the work download, or the route between.
@@ -445,7 +445,7 @@ inline BottleneckVerdict analyzeBottleneck(const BottleneckInputs& in)
         return v;
     }
     const double path = *in.homeToWork;
-    v.suggestedMbps = (int)std::floor(path * 0.8 / 5.0 + 1e-9) * 5;
+    v.suggestedMbps = std::max(1, (int)std::floor(path * 0.8 / 5.0 + 1e-9) * 5);
 
     std::string missing;
     if (!in.homeUp && in.workDown) {

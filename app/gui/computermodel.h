@@ -30,6 +30,7 @@ class ComputerModel : public QAbstractListModel
 
 public:
     explicit ComputerModel(QObject* object = nullptr);
+    ~ComputerModel() override;
 
     // Must be called before any QAbstractListModel functions
     Q_INVOKABLE void initialize(ComputerManager* computerManager);

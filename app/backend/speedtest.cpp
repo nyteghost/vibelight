@@ -138,6 +138,12 @@ SpeedLeg SpeedTester::cloudflareUp(int seconds, int connections)
 SpeedLeg SpeedTester::runStreamLeg(const char* name, bool host, bool upload, const QUrl& url,
                                    const QByteArray& body, int seconds, int connections)
 {
+    if (m_Cancel) {
+        // Cancelled before it began: send nothing.
+        SpeedLeg skipped;
+        skipped.error = "cancelled";
+        return skipped;
+    }
     qInfo() << "[speedtest]" << name << "start seconds=" << seconds << "connections=" << connections;
 
     const qint64 deadlineMs = qint64(seconds) * 1000;
@@ -281,9 +287,13 @@ SpeedLeg SpeedTester::runStreamLeg(const char* name, bool host, bool upload, con
 
 bool SpeedTester::hostInternet(SpeedLeg& up, SpeedLeg& down)
 {
-    qInfo() << "[speedtest] host-internet start";
     up = SpeedLeg();
     down = SpeedLeg();
+    if (m_Cancel) {
+        up.error = down.error = "cancelled";
+        return false;
+    }
+    qInfo() << "[speedtest] host-internet start";
 
     QElapsedTimer clock;
     clock.start();

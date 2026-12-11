@@ -146,13 +146,13 @@ NavigableDialog {
         }
         Label {
             visible: bottleneckDialog.speeds !== null && bottleneckDialog.speeds.suggestedMbps > 0
-            text: bottleneckDialog.speeds ? qsTr("Suggested stream bitrate: %1 Mbps").arg(bottleneckDialog.speeds.suggestedMbps) : ""
+            text: bottleneckDialog.speeds ? qsTr("Provisional TCP-based bitrate: %1 Mbps").arg(bottleneckDialog.speeds.suggestedMbps) : ""
             wrapMode: Text.Wrap
             Layout.fillWidth: true
         }
         Button {
             visible: bottleneckDialog.speeds !== null && bottleneckDialog.speeds.suggestedMbps > 0
-            text: qsTr("Use for this PC")
+            text: qsTr("Use provisional estimate for this PC")
             onClicked: bottleneckDialog.useForThisPc()
         }
         Label {
@@ -165,7 +165,7 @@ NavigableDialog {
             Accessible.role: Accessible.AlertMessage
         }
         Label {
-            text: qsTr("Speeds measured with TCP; the stream uses UDP. Internet speeds measured by speed.cloudflare.com.")
+            text: qsTr("TCP estimate includes 25% headroom, not a validated streaming bitrate. UDP loss, jitter and sustainable stream bitrate are not measured. Internet speeds measured by speed.cloudflare.com.")
             wrapMode: Text.Wrap
             opacity: 0.7
             font.pointSize: 9

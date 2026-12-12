@@ -440,12 +440,19 @@ struct BottleneckVerdict
 inline BottleneckVerdict analyzeBottleneck(const BottleneckInputs& in)
 {
     BottleneckVerdict v;
-    if (!in.homeToWork) {
+    if (!in.homeToWork || !std::isfinite(*in.homeToWork) || *in.homeToWork <= 0) {
         v.text = "Couldn't reach the host; only the work end was tested.";
         return v;
     }
     const double path = *in.homeToWork;
-    v.suggestedMbps = (std::max)(1, (int)std::floor(path * 0.8 / 5.0 + 1e-9) * 5);
+    // TCP capacity is only a provisional estimate, not a validated UDP stream rate.
+    double capacity = path;
+    for (const auto& edgeSpeed : {in.homeUp, in.workDown}) {
+        if (edgeSpeed && std::isfinite(*edgeSpeed) && *edgeSpeed > 0) {
+            capacity = (std::min)(capacity, *edgeSpeed);
+        }
+    }
+    v.suggestedMbps = (std::max)(1, (int)std::floor((std::min)(capacity * 0.75, 100000.0) / 5.0 + 1e-9) * 5);
 
     std::string missing;
     if (!in.homeUp && in.workDown) {
@@ -460,7 +467,9 @@ inline BottleneckVerdict analyzeBottleneck(const BottleneckInputs& in)
 
     const bool homeIsEdge = in.homeUp && (!in.workDown || *in.homeUp <= *in.workDown);
     const double edge = homeIsEdge ? *in.homeUp : *in.workDown;
-    if (path >= 0.8 * edge) {
+    if (edge > 0 && path > 1.25 * edge) {
+        v.text = "TCP path and internet measurements disagree; the lower capacity is used provisionally. Validate with a streaming test." + missing;
+    } else if (path >= 0.8 * edge) {
         v.limit = homeIsEdge ? BottleneckVerdict::HomeUpload : BottleneckVerdict::WorkDownload;
         v.text = std::string(homeIsEdge ? "Home internet upload" : "Work internet download") +
                  " is the limit (" + std::to_string(std::lround(edge)) + " Mbps)." + missing;

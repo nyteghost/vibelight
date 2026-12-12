@@ -477,7 +477,7 @@ static void testBottleneckWorkDownload()
     auto v = vibelight::analyzeBottleneck(in);
     CHECK(v.limit == vibelight::BottleneckVerdict::WorkDownload);
     CHECK(v.text == "Work internet download is the limit (100 Mbps).");
-    CHECK(v.suggestedMbps == 70);
+    CHECK(v.suggestedMbps == 65);
 }
 
 static void testBottleneckRoute()
@@ -497,15 +497,15 @@ static void testBottleneckMostlyRoute()
     auto v = vibelight::analyzeBottleneck(in);
     CHECK(v.limit == vibelight::BottleneckVerdict::MostlyRoute);
     CHECK(v.text == "Mostly the route between home and work, with home upload or work download close behind.");
-    CHECK(v.suggestedMbps == 240);
+    CHECK(v.suggestedMbps == 225);
 }
 
 static void testBottleneckSlowPathStillSuggests()
 {
     vibelight::BottleneckInputs in;
     in.homeToWork = 5; in.homeUp = 500; in.workDown = 500;
-    CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 1);   // measured but under 6.25 Mbps: minimum useful value
-    in.homeToWork = 6.25;
+    CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 1);   // measured but under 6.67 Mbps: minimum useful value
+    in.homeToWork = 7;
     CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 5);
 }
 
@@ -540,11 +540,23 @@ static void testBottleneckNoEdges()
     auto v = vibelight::analyzeBottleneck(in);
     CHECK(v.limit == vibelight::BottleneckVerdict::NotMeasured);
     CHECK(v.text == "Only the home-to-work speed was measured; neither end's internet speed was checked.");
-    CHECK(v.suggestedMbps == 40);
+    CHECK(v.suggestedMbps == 35);
+}
+
+static void testBottleneckConflictingMeasurements()
+{
+    vibelight::BottleneckInputs in;
+    in.homeToWork = 881.1; in.homeUp = 372.4; in.workDown = 901.5;
+    auto v = vibelight::analyzeBottleneck(in);
+    CHECK(v.suggestedMbps == 275);
+    CHECK(v.text.find("disagree") != std::string::npos);
+    in.homeToWork = 0;
+    CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 0);
 }
 
 int main()
 {
+    testBottleneckConflictingMeasurements();
     testHostProfileBounds();
     testKeys();
     testIdleSessionGuard();

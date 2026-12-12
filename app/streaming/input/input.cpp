@@ -308,6 +308,11 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
 
 SdlInputHandler::~SdlInputHandler()
 {
+#ifdef Q_OS_WIN32
+    // The hotkey belongs to this stream only
+    unregisterGlobalCaptureHotkey();
+#endif
+
     // Nothing typed from the paste queue may reach the host after this point
     stopTypingWorker();
 
@@ -384,6 +389,8 @@ void SdlInputHandler::setWindow(SDL_Window *window)
     m_Window = window;
 
 #ifdef Q_OS_WIN32
+    registerGlobalCaptureHotkey(window);
+
     // Keep Windows from consuming edge swipes (Action Center, Widgets, Task View)
     // while we're fullscreen, so those touches reach the host instead.
     SDL_SysWMinfo info;
@@ -579,6 +586,95 @@ void SdlInputHandler::setKeepMouseUnlocked(bool enabled)
     vibelight::saveKeepMouseUnlocked(settings, enabled);
     setCaptureActive(wasActive);
 }
+
+void SdlInputHandler::toggleCaptureFromShortcut()
+{
+    if (m_Window == nullptr || !m_CaptureToggleDebounce.accept(SDL_GetTicks())) {
+        return;
+    }
+
+    // A hold-Ctrl+Alt release counts as "captured" so the shortcut still means
+    // what the user expects.
+    const bool captured = isCaptureActive() || m_CtrlAltMouseReleased;
+    const bool focused = (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    m_CtrlAltMouseReleased = false;
+
+    if (vibelight::decideCaptureToggle(captured, focused) == vibelight::CaptureToggleAction::Release) {
+        setCaptureActive(false);
+    }
+    else {
+        if (!focused) {
+            // Coming back from another app via the system-wide hotkey
+            SDL_RaiseWindow(m_Window);
+        }
+        setCaptureActive(true);
+    }
+
+    // Force raise all keys to ensure they aren't stuck,
+    // since we won't get their key up events.
+    raiseAllKeys();
+}
+
+void SdlInputHandler::suppressNextResumeClick()
+{
+    m_ResumeClickGuard.arm(SDL_GetTicks());
+}
+
+#ifdef Q_OS_WIN32
+namespace {
+    constexpr int kGlobalCaptureHotkeyId = 0x5649; // 'VI'
+
+    void SDLCALL globalHotkeyMessageHook(void*, void*, unsigned int message, Uint64 wParam, Sint64)
+    {
+        if (message == WM_HOTKEY && wParam == (Uint64)kGlobalCaptureHotkeyId) {
+            // Run the toggle on the session loop like any other input
+            SDL_Event event = {};
+            event.type = SDL_USEREVENT;
+            event.user.code = SDL_CODE_GLOBAL_CAPTURE_TOGGLE;
+            SDL_PushEvent(&event);
+        }
+    }
+}
+
+void SdlInputHandler::registerGlobalCaptureHotkey(SDL_Window* window)
+{
+    unregisterGlobalCaptureHotkey();
+
+    if (window == nullptr || !m_SpecialKeyCombos[KeyComboUngrabInput].enabled) {
+        return;
+    }
+
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (!SDL_GetWindowWMInfo(window, &info) || info.subsystem != SDL_SYSWM_WINDOWS) {
+        return;
+    }
+
+    // Ctrl+Alt+Shift+Z from any app, so the user can come back without clicking in
+    if (!RegisterHotKey(info.info.win.window, kGlobalCaptureHotkeyId,
+                        MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'Z')) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Couldn't register Ctrl+Alt+Shift+Z system-wide (error %lu); it works only inside the stream window",
+                    GetLastError());
+        return;
+    }
+
+    m_GlobalHotkeyHwnd = info.info.win.window;
+    SDL_SetWindowsMessageHook(globalHotkeyMessageHook, nullptr);
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Registered Ctrl+Alt+Shift+Z system-wide for release/grab mouse");
+}
+
+void SdlInputHandler::unregisterGlobalCaptureHotkey()
+{
+    if (m_GlobalHotkeyHwnd == nullptr) {
+        return;
+    }
+
+    SDL_SetWindowsMessageHook(nullptr, nullptr);
+    UnregisterHotKey((HWND)m_GlobalHotkeyHwnd, kGlobalCaptureHotkeyId);
+    m_GlobalHotkeyHwnd = nullptr;
+}
+#endif
 
 void SdlInputHandler::handleTouchFingerEvent(SDL_TouchFingerEvent* event)
 {

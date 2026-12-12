@@ -2,11 +2,15 @@
 
 #include "settings/streamingpreferences.h"
 #include "settings/mousecapturepolicy.h"
+#include "streaming/input/capturetoggle.h"
 #include "backend/computermanager.h"
 
 #include "SDL_compat.h"
 #include "dualsensetriggers.h"
 #include "steamcontroller/steamcontrollersdl.h"
+
+// Pushed by the Windows system-wide release/grab hotkey (see setWindow())
+#define SDL_CODE_GLOBAL_CAPTURE_TOGGLE 108
 
 #include <memory>
 #include <condition_variable>
@@ -145,6 +149,12 @@ public:
 
     void setCaptureActive(bool active);
 
+    // The release/grab shortcut, from the in-window combo or the system-wide hotkey.
+    void toggleCaptureFromShortcut();
+
+    // The shortcut menu's click must not resume capture when its button-up lands on us.
+    void suppressNextResumeClick();
+
     bool isAbsoluteMouseMode() const { return m_MouseCapturePolicy.absoluteMode(); }
     bool keepsMouseUnlocked() const { return m_MouseCapturePolicy.keepUnlocked(); }
     void setKeepMouseUnlocked(bool enabled);
@@ -261,6 +271,13 @@ private:
     bool m_FakeMouseCaptureActive;
     bool m_CtrlAltReleaseEnabled;
     bool m_CtrlAltMouseReleased;
+    vibelight::ToggleDebounce m_CaptureToggleDebounce;
+    vibelight::ResumeClickGuard m_ResumeClickGuard;
+#ifdef Q_OS_WIN32
+    void registerGlobalCaptureHotkey(SDL_Window* window);
+    void unregisterGlobalCaptureHotkey();
+    void* m_GlobalHotkeyHwnd = nullptr;
+#endif
     bool m_ReleaseKeyHeld = false;       // Z held with Ctrl+Alt
     bool m_SwallowReleaseKeyUp = false;  // the Z key-up belongs to the mouse release, not the host
     bool m_KeyboardCaptureActive;

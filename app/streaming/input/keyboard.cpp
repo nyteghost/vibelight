@@ -45,17 +45,7 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Detected mouse capture toggle combo");
 
-        // Stop handling future input. A hold-Ctrl+Alt release counts as "captured"
-        // so this combo still means what the user expects.
-        {
-            bool wasCaptured = isCaptureActive() || m_CtrlAltMouseReleased;
-            m_CtrlAltMouseReleased = false;
-            setCaptureActive(!wasCaptured);
-        }
-
-        // Force raise all keys to ensure they aren't stuck,
-        // since we won't get their key up events.
-        raiseAllKeys();
+        toggleCaptureFromShortcut();
         break;
 
     case KeyComboToggleFullScreen:

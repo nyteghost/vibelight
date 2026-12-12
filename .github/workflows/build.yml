@@ -76,6 +76,8 @@ jobs:
           ./logic_tests
           g++ -std=c++17 -Wall -Wextra -Werror -I app tests/mouse_capture_tests.cpp -o mouse_capture_tests
           ./mouse_capture_tests
+          g++ -std=c++17 -Wall -Wextra -Werror -I app tests/capture_toggle_tests.cpp -o capture_toggle_tests
+          ./capture_toggle_tests
           g++ -std=c++17 -Wall -Wextra -Werror -I app tests/bitrate_ownership_tests.cpp -o bitrate_ownership_tests
           ./bitrate_ownership_tests
           g++ -std=c++17 -Wall -Wextra -Werror -I app tests/streamcheck_tests.cpp -o streamcheck_tests

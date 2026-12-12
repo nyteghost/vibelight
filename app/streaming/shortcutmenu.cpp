@@ -1862,6 +1862,9 @@ void ShortcutMenu::execute(const Item& itemRef)
     switch (item.kind) {
     case KindClient:
         m_Input->performSpecialKeyCombo((SdlInputHandler::KeyCombo)item.clientCombo);
+        // We act on button press; the release still to come must not re-grab the
+        // mouse that "Release/grab mouse" (or another action) just released.
+        m_Input->suppressNextResumeClick();
         break;
     case KindHostKeys:
         m_Input->sendHostKeyCombo(item.keys.data(), (int)item.keys.size());

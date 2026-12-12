@@ -5,6 +5,8 @@ ListModel {
     signal connectionTestCompleted(int result, string blockedPorts)
     signal monitorsReady(int computerIndex, var ids, var names, string current, string error)
     signal twoFactorCheckCompleted(int computerIndex, int status, string error)
+    signal bottleneckProgress(string message)
+    signal bottleneckCompleted(var result)
     property bool supportsPreflight: true
     property int checkCount: 0
     property int cancelCount: 0
@@ -28,6 +30,10 @@ ListModel {
     function profileForComputer(index) { return { uuid: "test-host", name: "Home", monitor: "", enabled: false,
         width: 1920, height: 1080, fps: 60, bitrateKbps: 20000, adaptiveBitrate: true } }
     function chooseMonitorForComputer(index) {}
+    function findBottleneckForComputer(index) {}
+    function cancelBottleneck() {}
+    function uuidAt(index) { return index === 0 ? "test-host" : "" }
+    function indexOfUuid(uuid) { return uuid === "test-host" ? 0 : -1 }
     function generatePinString() { return "1234" }
     function pairComputer(index, pin) {}
     function testConnectionForComputer(index) {}

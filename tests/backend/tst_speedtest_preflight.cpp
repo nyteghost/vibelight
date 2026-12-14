@@ -90,6 +90,19 @@ static void testCompleted200()
     CHECK_EQ(host.preflight(2000), 200);
 }
 
+static void testStalled200DoesNotConfirm()
+{
+    // 200 headers but the byte never comes: not a completed admission, so it must not clear a busy hint.
+    StubHost host("HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Type: application/octet-stream\r\n\r\n");
+    CHECK_EQ(host.preflight(700), 0);
+}
+
+static void testEmpty200DoesNotConfirm()
+{
+    StubHost host("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+    CHECK_EQ(host.preflight(2000), 0);
+}
+
 static void testOlderHost404()
 {
     StubHost host("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
@@ -108,6 +121,8 @@ int main(int argc, char** argv)
     testCompleted409();
     testStalled409IsKept();
     testCompleted200();
+    testStalled200DoesNotConfirm();
+    testEmpty200DoesNotConfirm();
     testOlderHost404();
     testSilentHostTimesOut();
     if (g_failures == 0) {

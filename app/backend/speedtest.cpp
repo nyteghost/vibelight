@@ -318,7 +318,13 @@ int SpeedTester::hostPreflight(int timeoutMs)
     const bool finished = reply->isFinished();
     // Read the status before any abort: a refusal whose headers arrived but whose body stalled
     // (409 a stream is active) must not turn into "no answer".
-    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    // A 200 only counts once the requested byte has actually arrived: headers alone (stalled or
+    // empty body) are not a completed admission and must not clear a busy hint.
+    const bool completedOk = finished && reply->error() == QNetworkReply::NoError && reply->readAll().size() >= 1;
+    if (status == 200 && !completedOk) {
+        status = 0;
+    }
     if (!finished) {
         reply->abort();
     }

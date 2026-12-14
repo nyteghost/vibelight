@@ -621,7 +621,7 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
         default: break;
         }
         if (run.stoppedOnBusyHint) {
-            hostNote = ComputerModel::tr("This host shows an app running and didn't confirm it's free, so nothing was sent. "
+            hostNote = ComputerModel::tr("This host shows an app running and didn't confirm it's free. No bandwidth tests ran. "
                                          "Quit the app on the host, or wait a few seconds for the host list to update, then try again.");
         }
 

@@ -31,8 +31,9 @@ public:
     bool hostInternet(SpeedLeg& up, SpeedLeg& down);
 
     // One 1-byte download from the host's speed-test route, sent before any measurement traffic.
-    // Returns the HTTP status (409 when a stream is active, 404 on hosts without the route), or 0
-    // on a network error, timeout or cancel.
+    // Returns the HTTP status (409 when a stream is active, 404 on hosts without the route), even if
+    // the body stalls. 200 only once the byte has arrived; a stalled or empty 200, a network
+    // error, timeout or cancel return 0.
     int hostPreflight(int timeoutMs = 5000);
     SpeedLeg cloudflareDown(int seconds = 6, int connections = 4);
     SpeedLeg cloudflareUp(int seconds = 6, int connections = 4);

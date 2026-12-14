@@ -285,6 +285,46 @@ SpeedLeg SpeedTester::runStreamLeg(const char* name, bool host, bool upload, con
     return leg;
 }
 
+int SpeedTester::hostPreflight(int timeoutMs)
+{
+    if (m_Cancel) {
+        return 0;
+    }
+
+    QElapsedTimer clock;
+    clock.start();
+    QEventLoop loop;
+    QNetworkAccessManager nam;
+    nam.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+    pinHostCertificate(nam, m_ServerCert);
+
+    QNetworkRequest request(hostUrl("/actions/speedtest/down", "bytes=1"));
+    configureHostRequest(request);
+    QNetworkReply* reply = nam.get(request);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+
+    QTimer timer;
+    timer.setInterval(100);
+    QObject::connect(&timer, &QTimer::timeout, &loop, [&]() {
+        if (m_Cancel || clock.elapsed() >= timeoutMs) {
+            loop.quit();
+        }
+    });
+    timer.start();
+    if (!reply->isFinished()) {
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+    }
+
+    const bool finished = reply->isFinished();
+    if (!finished) {
+        reply->abort();
+    }
+    const int status = finished ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
+    delete reply;
+    qInfo() << "[speedtest] host-preflight http=" << status << (finished ? "" : "(no answer)");
+    return status;
+}
+
 bool SpeedTester::hostInternet(SpeedLeg& up, SpeedLeg& down)
 {
     up = SpeedLeg();

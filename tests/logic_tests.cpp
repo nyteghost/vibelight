@@ -457,6 +457,108 @@ static void testRateMeterNoBytes()
     CHECK(!m.mbps(1000).has_value());   // empty window
 }
 
+// Stands in for SpeedTester: records which legs ran, in order.
+struct FakeBottleneckLegs
+{
+    std::vector<std::string> calls;
+    std::vector<vibelight::BottleneckStep> steps;
+    int preflightStatus = 200;
+    int hostDownStatus = 200;
+    bool cancelAfterPreflight = false;
+    bool cancelFlag = false;
+
+    bool cancelled() const { return cancelFlag; }
+    void progress(vibelight::BottleneckStep step) { steps.push_back(step); }
+    int hostPreflight()
+    {
+        calls.push_back("preflight");
+        cancelFlag = cancelAfterPreflight;
+        return preflightStatus;
+    }
+    vibelight::BottleneckLegResult leg(const char* name, int status, double mbps)
+    {
+        calls.push_back(name);
+        vibelight::BottleneckLegResult r;
+        r.httpStatus = status;
+        if (status == 200) r.mbps = mbps;
+        return r;
+    }
+    vibelight::BottleneckLegResult cloudflareDown() { return leg("cloudflare-down", 200, 480); }
+    vibelight::BottleneckLegResult cloudflareUp() { return leg("cloudflare-up", 200, 95); }
+    vibelight::BottleneckLegResult hostDown() { return leg("host-down", hostDownStatus, 42); }
+    vibelight::BottleneckLegResult hostUp() { return leg("host-up", 200, 88); }
+    void hostInternet(vibelight::BottleneckLegResult& up, vibelight::BottleneckLegResult& down)
+    {
+        up = leg("host-internet", 200, 45);
+        down.httpStatus = 200;
+        down.mbps = 310;
+    }
+};
+
+static void testBottleneckBusyHostSendsNoMeasurementTraffic()
+{
+    FakeBottleneckLegs legs;
+    legs.preflightStatus = 409;
+    const auto run = vibelight::runBottleneckLegs(legs);
+    CHECK(legs.calls == std::vector<std::string>{"preflight"});   // no Cloudflare, no host legs
+    CHECK(run.hostRefusal == 409);
+    CHECK(run.measuredNothing);
+    CHECK(!run.cancelled);
+    CHECK(!run.in.workDown && !run.in.workUp && !run.in.homeToWork && !run.in.homeUp);
+}
+
+static void testBottleneckOlderHostStillTestsWorkEnd()
+{
+    FakeBottleneckLegs legs;
+    legs.preflightStatus = 404;   // host without the speed-test routes
+    const auto run = vibelight::runBottleneckLegs(legs);
+    CHECK((legs.calls == std::vector<std::string>{"preflight", "cloudflare-down", "cloudflare-up"}));
+    CHECK(run.hostRefusal == 404);
+    CHECK(!run.measuredNothing);
+    CHECK(run.in.workDown && *run.in.workDown == 480);
+    CHECK(!run.in.homeToWork);
+}
+
+static void testBottleneckIdleHostRunsEveryLegInOrder()
+{
+    FakeBottleneckLegs legs;
+    const auto run = vibelight::runBottleneckLegs(legs);
+    CHECK((legs.calls == std::vector<std::string>{"preflight", "cloudflare-down", "cloudflare-up",
+                                                  "host-down", "host-up", "host-internet"}));
+    CHECK(run.hostRefusal == 0);
+    CHECK(run.in.homeToWork && run.in.workToHome && run.in.homeUp && run.in.homeDown);
+    CHECK(legs.steps.front() == vibelight::BottleneckStep::CheckingHost);
+    CHECK(legs.steps.back() == vibelight::BottleneckStep::HomeInternet);
+}
+
+static void testBottleneckStreamStartingMidTestStopsHostLegs()
+{
+    FakeBottleneckLegs legs;
+    legs.hostDownStatus = 409;   // a stream began after the preflight
+    const auto run = vibelight::runBottleneckLegs(legs);
+    CHECK((legs.calls == std::vector<std::string>{"preflight", "cloudflare-down", "cloudflare-up", "host-down"}));
+    CHECK(run.hostRefusal == 409);
+    CHECK(!run.measuredNothing);
+}
+
+static void testBottleneckCancelAfterPreflightSendsNothingMore()
+{
+    FakeBottleneckLegs legs;
+    legs.cancelAfterPreflight = true;
+    const auto run = vibelight::runBottleneckLegs(legs);
+    CHECK(legs.calls == std::vector<std::string>{"preflight"});
+    CHECK(run.cancelled);
+}
+
+static void testBottleneckUnreachablePreflightKeepsOldBehaviour()
+{
+    FakeBottleneckLegs legs;
+    legs.preflightStatus = 0;   // network error: the host legs report it, as before
+    const auto run = vibelight::runBottleneckLegs(legs);
+    CHECK(legs.calls.size() == 6);
+    CHECK(run.hostRefusal == 0);
+}
+
 static void testBottleneckHomeUpload()
 {
     vibelight::BottleneckInputs in;
@@ -572,6 +674,12 @@ int main()
     testRateMeterWarmup();
     testRateMeterFallback();
     testRateMeterNoBytes();
+    testBottleneckBusyHostSendsNoMeasurementTraffic();
+    testBottleneckOlderHostStillTestsWorkEnd();
+    testBottleneckIdleHostRunsEveryLegInOrder();
+    testBottleneckStreamStartingMidTestStopsHostLegs();
+    testBottleneckCancelAfterPreflightSendsNothingMore();
+    testBottleneckUnreachablePreflightKeepsOldBehaviour();
     testBottleneckHomeUpload();
     testBottleneckWorkDownload();
     testBottleneckRoute();

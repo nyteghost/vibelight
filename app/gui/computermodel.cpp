@@ -524,11 +524,23 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
     cancelBottleneck();
 
     NvComputer* computer = m_Computers[computerIndex];
-    const QString computerUuid = computer->uuid;
-    const NvAddress address = computer->activeAddress;
-    const uint16_t httpsPort = computer->activeHttpsPort;
-    const QSslCertificate serverCert = computer->serverCert;
-    const bool useTrueUid = !computer->isNvidiaServerSoftware;
+    QString computerUuid;
+    NvAddress address;
+    uint16_t httpsPort;
+    QSslCertificate serverCert;
+    bool useTrueUid;
+    bool hostBusyHint;
+    {
+        // Snapshot on the GUI thread; the worker never touches the NvComputer.
+        QReadLocker lock(&computer->lock);
+        computerUuid = computer->uuid;
+        address = computer->activeAddress;
+        httpsPort = computer->activeHttpsPort;
+        serverCert = computer->serverCert;
+        useTrueUid = !computer->isNvidiaServerSoftware;
+        // Same flag as BusyRole: an app is running, which may or may not mean a live stream.
+        hostBusyHint = computer->currentGameId != 0;
+    }
 
     // Same base URL and unique id that NvHTTP builds.
     QUrl base;
@@ -545,7 +557,7 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
     qInfo() << "[speedtest] bottleneck check started";
 
     const auto modelGuard = std::make_shared<QPointer<ComputerModel>>(this);
-    QThreadPool::globalInstance()->start([modelGuard, tester, computerUuid, generation]() {
+    QThreadPool::globalInstance()->start([modelGuard, tester, computerUuid, generation, hostBusyHint]() {
         // Posts to the GUI thread; the callback drops itself if the model is gone or the run was
         // cancelled/superseded (generation changed).
         auto post = [modelGuard, computerUuid, generation](std::function<void(ComputerModel*)> fn) {
@@ -596,7 +608,7 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
         } legs{*tester, progress};
 
         // After cancel() no further leg may start: the generation guard drops the results anyway.
-        const vibelight::BottleneckRun run = vibelight::runBottleneckLegs(legs);
+        const vibelight::BottleneckRun run = vibelight::runBottleneckLegs(legs, hostBusyHint);
         if (run.cancelled) return;
         const vibelight::BottleneckInputs& in = run.in;
 
@@ -607,6 +619,10 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
         case 403: hostNote = ComputerModel::tr("This host doesn't let this client run the test."); break;
         case 429: hostNote = ComputerModel::tr("Another speed test is running on this host."); break;
         default: break;
+        }
+        if (run.stoppedOnBusyHint) {
+            hostNote = ComputerModel::tr("This host shows an app running and didn't confirm it's free, so nothing was sent. "
+                                         "Quit the app on the host, or wait a few seconds for the host list to update, then try again.");
         }
 
         vibelight::BottleneckVerdict verdict = vibelight::analyzeBottleneck(in);

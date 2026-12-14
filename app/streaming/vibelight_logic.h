@@ -504,6 +504,7 @@ struct BottleneckRun
     BottleneckInputs in;
     int hostRefusal = 0;           // first refusal status, 0 if none
     bool measuredNothing = false;  // stopped before any measurement traffic was sent
+    bool stoppedOnBusyHint = false; // the host list said "app running" and the host didn't clear it
     bool cancelled = false;        // the caller drops the result
 };
 
@@ -512,8 +513,11 @@ struct BottleneckRun
 // hostInternet(up, down).
 // A tiny host request goes first, so a host that is streaming (409) gets no measurement traffic
 // and neither does the internet. Older hosts answer 404 and still get the work-end legs.
+// hostBusyHint is the host list's "an app is running" flag. It is only a hint (it can be stale and
+// doesn't prove a live stream), so with it set the check goes on only if the host explicitly
+// admits the test (200).
 template <class Legs>
-BottleneckRun runBottleneckLegs(Legs& legs)
+BottleneckRun runBottleneckLegs(Legs& legs, bool hostBusyHint = false)
 {
     BottleneckRun run;
     auto stopped = [&]() { return run.cancelled = legs.cancelled(); };
@@ -530,6 +534,12 @@ BottleneckRun runBottleneckLegs(Legs& legs)
     if (stopped()) return run;
     if (preflight == 409) {
         run.hostRefusal = preflight;
+        run.measuredNothing = true;
+        return run;
+    }
+    if (hostBusyHint && preflight != 200) {
+        refused(preflight);
+        run.stoppedOnBusyHint = true;
         run.measuredNothing = true;
         return run;
     }

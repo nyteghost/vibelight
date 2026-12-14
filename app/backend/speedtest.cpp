@@ -316,10 +316,12 @@ int SpeedTester::hostPreflight(int timeoutMs)
     }
 
     const bool finished = reply->isFinished();
+    // Read the status before any abort: a refusal whose headers arrived but whose body stalled
+    // (409 a stream is active) must not turn into "no answer".
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (!finished) {
         reply->abort();
     }
-    const int status = finished ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
     delete reply;
     qInfo() << "[speedtest] host-preflight http=" << status << (finished ? "" : "(no answer)");
     return status;

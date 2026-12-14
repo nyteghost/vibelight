@@ -559,6 +559,52 @@ static void testBottleneckUnreachablePreflightKeepsOldBehaviour()
     CHECK(run.hostRefusal == 0);
 }
 
+// The host list says an app is running (currentGameId != 0). That is a hint, not proof of a live
+// stream, so only an explicit OK from the host lets the check go on.
+static void testBottleneckBusyHintWithoutConfirmationSendsNothing()
+{
+    for (int status : {0, 404, 403, 429, 500}) {
+        FakeBottleneckLegs legs;
+        legs.preflightStatus = status;
+        const auto run = vibelight::runBottleneckLegs(legs, true);
+        CHECK(legs.calls == std::vector<std::string>{"preflight"});
+        CHECK(run.measuredNothing);
+        CHECK(run.stoppedOnBusyHint);
+        CHECK(!run.cancelled);
+    }
+}
+
+static void testBottleneckBusyHintWith409IsARealRefusal()
+{
+    FakeBottleneckLegs legs;
+    legs.preflightStatus = 409;
+    const auto run = vibelight::runBottleneckLegs(legs, true);
+    CHECK(legs.calls == std::vector<std::string>{"preflight"});
+    CHECK(run.hostRefusal == 409);
+    CHECK(!run.stoppedOnBusyHint);   // the host said so; the hint wasn't needed
+}
+
+static void testBottleneckStaleBusyHintClearedByHost()
+{
+    FakeBottleneckLegs legs;   // preflight 200: the host admits the test, so the hint was stale
+    const auto run = vibelight::runBottleneckLegs(legs, true);
+    CHECK(legs.calls.size() == 6);
+    CHECK(!run.stoppedOnBusyHint);
+    CHECK(!run.measuredNothing);
+}
+
+static void testBottleneckNoBusyHintKeepsOlderHostFallbacks()
+{
+    for (int status : {0, 404, 403, 429}) {
+        FakeBottleneckLegs legs;
+        legs.preflightStatus = status;
+        const auto run = vibelight::runBottleneckLegs(legs, false);
+        CHECK(legs.calls.size() >= 3);   // the work-end legs still run
+        CHECK(legs.calls[1] == "cloudflare-down");
+        CHECK(!run.stoppedOnBusyHint);
+    }
+}
+
 static void testBottleneckHomeUpload()
 {
     vibelight::BottleneckInputs in;
@@ -680,6 +726,10 @@ int main()
     testBottleneckStreamStartingMidTestStopsHostLegs();
     testBottleneckCancelAfterPreflightSendsNothingMore();
     testBottleneckUnreachablePreflightKeepsOldBehaviour();
+    testBottleneckBusyHintWithoutConfirmationSendsNothing();
+    testBottleneckBusyHintWith409IsARealRefusal();
+    testBottleneckStaleBusyHintClearedByHost();
+    testBottleneckNoBusyHintKeepsOlderHostFallbacks();
     testBottleneckHomeUpload();
     testBottleneckWorkDownload();
     testBottleneckRoute();

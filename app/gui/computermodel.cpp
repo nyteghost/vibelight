@@ -88,7 +88,7 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
         const auto stored = vibelight::readHostProfile(settings, computer->uuid);
         if (!stored.valid) return stored.exists ? tr("Global defaults (profile invalid)") : tr("Global defaults");
         return tr("%1×%2 · %3 FPS · %4 Mbps").arg(stored.profile.width).arg(stored.profile.height)
-            .arg(stored.profile.fps).arg(stored.profile.bitrateKbps / 1000.0, 0, 'g', 4);
+            .arg(stored.profile.fps).arg(vibelight::profileBitrateMbpsText(stored.profile.bitrateKbps));
     }
     case DetailsRole: {
         QString state, pairState;

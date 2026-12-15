@@ -54,5 +54,14 @@ int main(int argc, char** argv) {
     QSettings blocked(blocker.fileName() + "/profiles.ini", QSettings::IniFormat);
     CHECK(!vibelight::writeHostProfile(blocked, hostA, profile, true));
     CHECK(!blocked.contains(vibelight::hostProfileKey(hostA)));
+    // The PC list summary shows the stored integer kbps as exact Mbps.
+    CHECK(vibelight::profileBitrateMbpsText(20000) == "20");
+    CHECK(vibelight::profileBitrateMbpsText(20001) == "20.001");
+    CHECK(vibelight::profileBitrateMbpsText(12345) == "12.345");
+    CHECK(vibelight::profileBitrateMbpsText(20500) == "20.5");
+    CHECK(vibelight::profileBitrateMbpsText(500) == "0.5");
+    CHECK(vibelight::profileBitrateMbpsText(999) == "0.999");
+    CHECK(vibelight::profileBitrateMbpsText(149999) == "149.999");
+    CHECK(vibelight::profileBitrateMbpsText(vibelight::MaxProfileBitrateKbps) == "150");
     std::puts("All host-profile persistence tests passed");
 }

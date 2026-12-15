@@ -53,4 +53,9 @@ inline bool writeHostProfile(QSettings& settings, const QString& uuid, const Hos
     settings.sync();
     return false;
 }
+// Profile bitrates are stored as whole kbps; show them as Mbps without rounding.
+// Six significant digits cover every valid value (0.5 to 150.000 Mbps, 1 kbps steps).
+inline QString profileBitrateMbpsText(int kbps) {
+    return QString::number(kbps / 1000.0, 'g', 6);
+}
 }

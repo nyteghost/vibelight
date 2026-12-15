@@ -1,6 +1,7 @@
 import QtQuick 2.9
 import QtQuick.Controls 2.2
 import QtTest 1.2
+import StreamingPreferences 1.0
 import "../../app/gui"
 
 Item {
@@ -68,6 +69,15 @@ Item {
             pc.computerModel.deliver(472, "")
             compare(stackView.depth, 1)
             verify(!pc.hostAuthPending)
+        }
+        function test_profileEditorGetsGlobalBitrateTarget() {
+            var pc = stackView.currentItem
+            var editor = findChild(pc, "hostProfileDialog")
+            verify(editor !== null)
+            compare(editor.globalBitrateKbps, StreamingPreferences.bitrateKbps)
+            StreamingPreferences.bitrateKbps = 12345
+            compare(editor.globalBitrateKbps, 12345)
+            StreamingPreferences.bitrateKbps = 20000
         }
         function test_legacyHostKeepsOldLaunchFlow() {
             var pc = stackView.currentItem

@@ -659,7 +659,9 @@ CenteredGridView {
 
     HostProfileDialog {
         id: hostProfileDialog
+        objectName: "hostProfileDialog"
         profileModel: computerModel
+        globalBitrateKbps: StreamingPreferences.bitrateKbps
     }
 
     NavigableDialog {

@@ -215,6 +215,185 @@ Item {
             field.contentItem.selectAll()
             for (var i = 0; i < keys.length; i++) keyClick(keys[i])
         }
+        function saveButton() {
+            for (var i = 0; i < editor.footer.count; i++) {
+                var button = editor.footer.itemAt(i)
+                if (button && button.text === "Save") return button
+            }
+            fail("Save button not found")
+        }
+        // Real keystrokes; an empty input clears the field with Backspace.
+        function typeMbps(field, text) {
+            typeInto(field, text)
+            if (!text) keyClick(Qt.Key_Backspace)
+            compare(field.contentItem.text, text, "typed text reached the field")
+        }
+        // A real mouse press moves focus to Save before onClicked runs, so the
+        // SpinBox commits its text first. Nothing may clamp the draft there.
+        function clickSave() {
+            var button = saveButton()
+            verify(button.visible && button.enabled)
+            mouseClick(button)
+            wait(0)
+        }
+        // Opens the editor in a window large enough for Save to be clicked.
+        function openAt(width, height, changes) {
+            editor.close()
+            tryCompare(editor, "visible", false)
+            stackView.Window.window.width = width
+            stackView.Window.window.height = height
+            editor.edit(profileWith(changes || {}))
+            tryCompare(editor, "opened", true)
+            var button = saveButton()
+            var p = button.mapToItem(null, button.width / 2, button.height / 2)
+            verify(p.x > 0 && p.y > 0 && p.x < width && p.y < height, "Save clickable inside the window")
+        }
+        function test_outOfRangeMbpsSurvivesFocusLoss_data() {
+            var inputs = [
+                { name: "zero", text: "0" },
+                { name: "below minimum", text: "0.499" },
+                { name: "tenths below minimum", text: "0.4" },
+                { name: "just above maximum", text: "150.001" },
+                { name: "whole above maximum", text: "151" },
+                { name: "empty", text: "" }
+            ]
+            var rows = []
+            var ways = ["click Save", "Tab then click Save", "Return then click Save"]
+            for (var w = 0; w < ways.length; w++)
+                for (var i = 0; i < inputs.length; i++)
+                    rows.push({ tag: inputs[i].name + ", " + ways[w], text: inputs[i].text, way: ways[w] })
+            return rows
+        }
+        function test_outOfRangeMbpsSurvivesFocusLoss(data) {
+            openAt(1280, 800)
+            var field = bitrateField()
+            typeMbps(field, data.text)
+            if (data.way.indexOf("Tab") === 0) {
+                keyClick(Qt.Key_Tab)
+                verify(!field.contentItem.activeFocus, "Tab moved focus away")
+            } else if (data.way.indexOf("Return") === 0) {
+                keyClick(Qt.Key_Return)
+            }
+            compare(field.contentItem.text, data.text, "focus change kept the draft, not a clamped value")
+            compare(field.value, 20000, "draft not committed")
+            clickSave()
+            compare(storage.saves, 0, "no write for an out-of-range draft")
+            verify(editor.visible)
+            verify(editor.problem.length > 0, "problem shown")
+            compare(field.contentItem.text, data.text, "still correctable after Save")
+            compare(field.value, 20000)
+            // Correcting the draft clears the problem before saving again.
+            typeMbps(field, "12.345")
+            compare(editor.problem, "", "problem cleared on correction")
+            clickSave()
+            tryCompare(editor, "visible", false)
+            compare(storage.saves, 1)
+            compare(storage.savedValues.bitrateKbps, 12345)
+            verify(storage.savedEnabled)
+        }
+        function test_correctionMustBeValidToClearProblem() {
+            openAt(1280, 800)
+            var field = bitrateField()
+            typeMbps(field, "0.499")
+            clickSave()
+            var problem = editor.problem
+            verify(problem.length > 0)
+            field.contentItem.forceActiveFocus()
+            field.contentItem.cursorPosition = field.contentItem.text.length
+            keyClick(Qt.Key_Backspace)
+            compare(field.contentItem.text, "0.49")
+            compare(editor.problem, problem, "still invalid, still explained")
+            clickSave()
+            compare(storage.saves, 0)
+            compare(field.contentItem.text, "0.49")
+        }
+        function test_invalidProfileMessageKeptWhileEditingBitrate() {
+            reopen({ invalid: true })
+            var problem = editor.problem
+            verify(problem.length > 0)
+            typeMbps(bitrateField(), "12.345")
+            compare(editor.problem, problem, "only the range message clears on correction")
+        }
+        function test_validMbpsSavedExactlyByMouseClick_data() {
+            return [
+                { tag: "12.345 en_US", locale: "en_US", text: "12.345", kbps: 12345 },
+                { tag: "12,345 de_DE", locale: "de_DE", text: "12,345", kbps: 12345 },
+                { tag: "minimum 0.5", locale: "en_US", text: "0.5", kbps: 500 },
+                { tag: "maximum 150", locale: "en_US", text: "150", kbps: 150000 },
+                { tag: "maximum 150 after Return", locale: "en_US", text: "150", kbps: 150000, ret: true },
+                { tag: "149.999 after Tab", locale: "en_US", text: "149.999", kbps: 149999, tab: true },
+                { tag: "12,345 de_DE after Tab", locale: "de_DE", text: "12,345", kbps: 12345, tab: true },
+                { tag: "0.5 after Return", locale: "en_US", text: "0.5", kbps: 500, ret: true }
+            ]
+        }
+        function test_validMbpsSavedExactlyByMouseClick(data) {
+            var field = bitrateField()
+            field.locale = Qt.locale(data.locale)
+            openAt(1280, 800)
+            typeMbps(field, data.text)
+            if (data.tab) keyClick(Qt.Key_Tab)
+            if (data.ret) keyClick(Qt.Key_Return)
+            if (data.tab || data.ret) compare(field.value, data.kbps, "valid draft committed")
+            clickSave()
+            tryCompare(editor, "visible", false)
+            compare(storage.saves, 1)
+            compare(storage.savedValues.bitrateKbps, data.kbps)
+        }
+        function test_cancelAfterRejectedDraftWritesNothing() {
+            openAt(1280, 800)
+            var field = bitrateField()
+            typeMbps(field, "151")
+            clickSave()
+            compare(storage.saves, 0)
+            editor.reject()
+            tryCompare(editor, "visible", false)
+            compare(storage.saves, 0)
+            editor.edit(profile())
+            tryCompare(editor, "visible", true)
+            compare(field.contentItem.text, "20", "reopen shows the stored value")
+            compare(editor.problem, "")
+        }
+        function test_stepAfterRejectedDraftSavesSteppedValue() {
+            openAt(1280, 800)
+            var field = bitrateField()
+            typeMbps(field, "0")
+            clickSave()
+            compare(storage.saves, 0)
+            field.increase()
+            compare(field.contentItem.text, "20.5")
+            compare(editor.problem, "", "stepping to a valid value is a correction")
+            clickSave()
+            tryCompare(editor, "visible", false)
+            compare(storage.savedValues.bitrateKbps, 20500)
+        }
+        function findByText(item, text) {
+            if (item.text === text) return item
+            var kids = item.children
+            for (var i = 0; i < kids.length; i++) {
+                var found = findByText(kids[i], text)
+                if (found) return found
+            }
+            return null
+        }
+        function test_turningProfileOffAfterInvalidDraftSavesDisabled() {
+            // The store drops the values of a disabled profile; Save must still
+            // not turn the draft into a clamped number on the way.
+            openAt(1280, 800)
+            var field = bitrateField()
+            typeMbps(field, "151")
+            var custom = findByText(editor.contentItem, "Use a custom profile for this PC")
+            verify(custom !== null)
+            mouseClick(custom)
+            verify(!custom.checked)
+            verify(!field.enabled)
+            compare(field.contentItem.text, "151")
+            compare(field.value, 20000)
+            clickSave()
+            tryCompare(editor, "visible", false)
+            compare(storage.saves, 1)
+            verify(!storage.savedEnabled)
+            verify(storage.savedValues.bitrateKbps !== 150000, "no clamped value passed on")
+        }
         function test_keyboardTypingAcceptsMbpsDecimals() {
             var field = bitrateField()
             typeInto(field, "12.3456")

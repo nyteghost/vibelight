@@ -73,12 +73,22 @@ NavigableDialog {
         }
     }
 
+    readonly property string rangeProblem: qsTr("Enter valid numbers within the displayed ranges before saving.")
+
+    function editedValues() {
+        return { width: editedValue(videoWidth), height: editedValue(videoHeight),
+            fps: editedValue(frameRate), bitrateKbps: editedValue(bitrate), adaptiveBitrate: adaptive.checked }
+    }
+
+    function valuesInRange(values) {
+        return values.width >= 0 && values.height >= 0 && values.fps >= 0 && values.bitrateKbps >= 0
+    }
+
     function saveProfile() {
         // Read editor text too: clicking Save must not silently use an older value.
-        var values = { width: editedValue(videoWidth), height: editedValue(videoHeight),
-            fps: editedValue(frameRate), bitrateKbps: editedValue(bitrate), adaptiveBitrate: adaptive.checked }
-        if (custom.checked && (values.width < 0 || values.height < 0 || values.fps < 0 || values.bitrateKbps < 0)) {
-            problem = qsTr("Enter valid numbers within the displayed ranges before saving.")
+        var values = editedValues()
+        if (custom.checked && !valuesInRange(values)) {
+            problem = rangeProblem
             return
         }
         problem = profileModel.saveProfileForComputer(hostId, values, custom.checked)
@@ -120,13 +130,27 @@ NavigableDialog {
                     inputMethodHints: Qt.ImhFormattedNumbersOnly
                     // value stays in kbps; only the text is in Mbps.
                     textFromValue: function(value, locale) { return profileDialog.mbpsText(value, locale) }
+                    // SpinBox commits the text on Return and whenever focus leaves the
+                    // field, e.g. on the mouse press on Save before its onClicked runs.
+                    // It clamps whatever this returns, so anything Save would reject
+                    // keeps the current value; the draft stays visible to correct and
+                    // Save reports it instead of writing 0.5 or 150 Mbps.
                     valueFromText: function(text, locale) {
                         var kbps = profileDialog.kbpsFromMbpsText(text, locale)
-                        return isNaN(kbps) ? bitrate.value : kbps
+                        return kbps >= bitrate.from && kbps <= bitrate.to ? kbps : bitrate.value
                     }
                     validator: DoubleValidator {
                         bottom: 0; top: profileDialog.maxBitrateKbps / 1000; decimals: 3
                         notation: DoubleValidator.StandardNotation; locale: bitrate.locale.name
+                    }
+                    Connections {
+                        target: bitrate.contentItem
+                        // A corrected draft clears the range message without waiting for Save.
+                        function onTextChanged() {
+                            if (profileDialog.problem === profileDialog.rangeProblem
+                                    && profileDialog.valuesInRange(profileDialog.editedValues()))
+                                profileDialog.problem = ""
+                        }
                     }
                 }
             }

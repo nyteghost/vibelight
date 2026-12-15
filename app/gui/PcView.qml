@@ -595,8 +595,13 @@ CenteredGridView {
 
         // don't allow edits to the rest of the window while open
         property string pin : "0000"
+        // The first sentence keeps its source text so existing translations still apply.
+        // Vibebeam is named first; Sunshine and Apollo follow as alternatives.
         text:qsTr("Please enter %1 on your host PC. This dialog will close when pairing is completed.").arg(pin)+"\n\n"+
-             qsTr("If your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.")
+             //: Product names (Vibebeam, Sunshine, Apollo) are not translated.
+             qsTr("On a Vibebeam host, enter the PIN in the Vibebeam web UI.")+"\n\n"+
+             //: Product names (Vibebeam, Sunshine, Apollo) are not translated.
+             qsTr("Running Sunshine or Apollo instead? Enter the PIN in that host's web UI.")
         standardButtons: Dialog.Cancel
         onRejected: {
             // FIXME: We should interrupt pairing here

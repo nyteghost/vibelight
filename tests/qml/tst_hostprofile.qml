@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import QtQuick.Controls 2.5
 import QtQuick.Window 2.2
 import QtTest 1.2
 import "../../app/gui"
@@ -228,25 +229,48 @@ Item {
             if (!text) keyClick(Qt.Key_Backspace)
             compare(field.contentItem.text, text, "typed text reached the field")
         }
+        // The dialog's button row (a ListView in some styles) lays out in its
+        // polish pass, which can still be pending after opened = true; until
+        // then Save sits outside the dialog and a click at its centre hits
+        // nothing. Wait for that polish, then require Save's centre to lie in
+        // the button row and in the window before any click.
+        function readySaveButton() {
+            var row = editor.footer
+            verify(row !== null, "dialog has a button row")
+            if (row.contentItem) verify(waitForItemPolished(row.contentItem), "dialog buttons laid out")
+            verify(waitForItemPolished(row), "dialog button row laid out")
+            var button = saveButton()
+            verify(button.visible && button.enabled)
+            var inRow = button.mapToItem(row, button.width / 2, button.height / 2)
+            verify(inRow.x > 0 && inRow.y > 0 && inRow.x < row.width && inRow.y < row.height,
+                   "Save inside the dialog button row")
+            var win = stackView.Window.window
+            var p = button.mapToItem(null, button.width / 2, button.height / 2)
+            verify(p.x > 0 && p.y > 0 && p.x < win.width && p.y < win.height, "Save clickable inside the window")
+            return button
+        }
         // A real mouse press moves focus to Save before onClicked runs, so the
         // SpinBox commits its text first. Nothing may clamp the draft there.
         function clickSave() {
-            var button = saveButton()
-            verify(button.visible && button.enabled)
-            mouseClick(button)
+            mouseClick(readySaveButton())
             wait(0)
         }
         // Opens the editor in a window large enough for Save to be clicked.
+        // A window resize reaches the overlay (and so the dialog's size and
+        // position) only when the queued resize event is delivered, which can
+        // be after opened = true. Deliver the queued events (one event pass,
+        // not a timed sleep), confirm the overlay has the new size, then open.
         function openAt(width, height, changes) {
             editor.close()
             tryCompare(editor, "visible", false)
             stackView.Window.window.width = width
             stackView.Window.window.height = height
+            wait(0)
+            tryCompare(Overlay.overlay, "width", width, 5000, "overlay follows the window width")
+            tryCompare(Overlay.overlay, "height", height, 5000, "overlay follows the window height")
             editor.edit(profileWith(changes || {}))
             tryCompare(editor, "opened", true)
-            var button = saveButton()
-            var p = button.mapToItem(null, button.width / 2, button.height / 2)
-            verify(p.x > 0 && p.y > 0 && p.x < width && p.y < height, "Save clickable inside the window")
+            readySaveButton()
         }
         function test_outOfRangeMbpsSurvivesFocusLoss_data() {
             var inputs = [
@@ -345,6 +369,7 @@ Item {
             typeMbps(field, "151")
             clickSave()
             compare(storage.saves, 0)
+            verify(editor.problem.length > 0, "Save was clicked and rejected the draft")
             editor.reject()
             tryCompare(editor, "visible", false)
             compare(storage.saves, 0)
@@ -359,6 +384,7 @@ Item {
             typeMbps(field, "0")
             clickSave()
             compare(storage.saves, 0)
+            verify(editor.problem.length > 0, "Save was clicked and rejected the draft")
             field.increase()
             compare(field.contentItem.text, "20.5")
             compare(editor.problem, "", "stepping to a valid value is a correction")

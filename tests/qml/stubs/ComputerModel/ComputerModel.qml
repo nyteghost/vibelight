@@ -7,6 +7,9 @@ ListModel {
     signal twoFactorCheckCompleted(int computerIndex, int status, string error)
     signal bottleneckProgress(string message)
     signal bottleneckCompleted(var result)
+    signal recoveryCompleted(string uuid, string message)
+    property int recoveryCount: 0
+    property string lastRecoveryAlias: ""
     property bool supportsPreflight: true
     property int checkCount: 0
     property int cancelCount: 0
@@ -38,6 +41,9 @@ ListModel {
     function pairComputer(index, pin) {}
     function testConnectionForComputer(index) {}
     function wakeComputer(index) {}
+    function recoveryAlias(uuid) { return lastRecoveryAlias }
+    function recoverHost(uuid, alias) { recoveryCount++; lastRecoveryAlias = alias; return "" }
+    function deliverRecovery(message) { recoveryCompleted("test-host", message) }
     function renameComputer(index, name) {}
     function deleteComputer(index) {}
 }

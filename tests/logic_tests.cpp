@@ -605,6 +605,12 @@ int main()
 {
     testNeuralUpscalingBudget();
     testExperimentalUpscalingPolicy();
+    CHECK(vibelight::tinyNeuralEligible(1280,720,1920,1080,60,false,1));
+    CHECK(vibelight::tinyNeuralEligible(1920,1080,3840,2160,60,false,2));
+    CHECK(!vibelight::tinyNeuralEligible(1920,1080,2000,1125,60,false,1));
+    CHECK(!vibelight::tinyNeuralEligible(1280,720,1920,1080,120,false,1));
+    CHECK(!vibelight::tinyNeuralEligible(1280,720,1920,1080,60,true,1));
+    CHECK(!vibelight::tinyNeuralEligible(1280,720,1920,1080,60,false,0));
     CHECK(vibelight::neuralUpscalingEligible(1280, 720, 1920, 1080, 60));
     CHECK(vibelight::neuralUpscalingEligible(1920, 1080, 3840, 2160, 60));
     CHECK(!vibelight::neuralUpscalingEligible(1920, 1080, 3840, 2160, 120));

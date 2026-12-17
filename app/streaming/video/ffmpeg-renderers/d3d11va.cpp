@@ -4,6 +4,9 @@
 #include "d3d11va.h"
 #include "d3d11bindpolicy.h"
 #include "d3d11upscalingshader.h"
+#include "d3d11tinylumavideo.h"
+#include "d3d11tinyneuralpresent.h"
+#include <QtGlobal>
 #include "streaming/video/upscalingpolicy.h"
 #include <d3dcompiler.h>
 #include "d3d11fencewait.h"
@@ -297,6 +300,8 @@ D3D11VARenderer::~D3D11VARenderer()
     m_VideoVertexBuffer.Reset();
     m_UpscalingShader.Reset();
     m_UpscalingArrayShader.Reset();
+    m_TinyNeural.reset();
+    for (auto& shader : m_TinyNeuralPixel) shader.Reset();
     for (auto& shader : m_VideoPixelShaders) {
         shader.Reset();
     }
@@ -1757,16 +1762,64 @@ bool D3D11VARenderer::renderVideo(AVFrame* frame, uint64_t decodeBoundary)
     // Bind our CSC shader (and constant buffer, if required)
     bindColorConversion(frameChanged, frame);
 
-    // Bind SRVs for this frame
+    // The original decoder-to-render wait above covers compute as well as
+    // the draw. The existing render-to-decoder fence below follows both.
     ID3D11ShaderResourceView* frameSrvs[] = { m_VideoTextureResourceViews[srvIndex][0].Get(), m_VideoTextureResourceViews[srvIndex][1].Get() };
-    m_RenderDeviceContext->PSSetShaderResources(0, 2, frameSrvs);
-
-    // Draw the video
+    ID3D11ShaderResourceView* neuralLuma = nullptr;
+    uint64_t neuralStartUs = 0;
+    if (m_TinyNeural && !m_TinyNeuralDisabled && frameSrvs[0] && frameSrvs[1] &&
+        m_TextureFormat == DXGI_FORMAT_NV12 && !m_DecoderParams.enableVrr &&
+        !m_DecoderParams.preferVrrRenderer && frame->width > 0 && frame->height > 0 &&
+        m_DisplayWidth > 0 && m_DisplayHeight > 0) {
+        SDL_Rect src = {0, 0, frame->width, frame->height};
+        SDL_Rect dst = {0, 0, m_DisplayWidth, m_DisplayHeight};
+        StreamUtils::scaleSourceToDestinationSurface(&src, &dst);
+        const bool hdr = frame->color_trc == AVCOL_TRC_SMPTE2084 ||
+                         frame->color_trc == AVCOL_TRC_ARIB_STD_B67 ||
+                         frame->color_primaries == AVCOL_PRI_BT2020 ||
+                         frame->colorspace == AVCOL_SPC_BT2020_NCL ||
+                         frame->colorspace == AVCOL_SPC_BT2020_CL;
+        if (vibelight::tinyNeuralEligible(src.w, src.h, dst.w, dst.h,
+                m_DecoderParams.frameRate, hdr, m_DecoderParams.gpuUpscalingMode)) {
+            neuralStartUs = LiGetMicroseconds();
+            neuralLuma = m_TinyNeural->dispatch(m_RenderDeviceContext.Get(), frameSrvs[0],
+                frame->width, frame->height, !isFrameFullRange(frame));
+            if (!neuralLuma) {
+                m_TinyNeuralDisabled = true;
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "D3D11 neural input or output rejected; conventional scaling retained");
+            }
+        }
+    }
+    const bool neuralActive = neuralLuma != nullptr;
+    if (neuralActive != m_TinyNeuralActive) {
+        m_TinyNeuralActive = neuralActive;
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "D3D11 neural prototype %s",
+            neuralActive ? "active" : "bypassed");
+    }
+    if (neuralActive) {
+        // t2 supplies original texture dimensions for padded UV mapping;
+        // chroma remains on the original decoder SRV.
+        ID3D11ShaderResourceView* neuralSrvs[] = {neuralLuma, frameSrvs[1], frameSrvs[0]};
+        m_RenderDeviceContext->PSSetShader(m_TinyNeuralPixel[m_BindDecoderOutputTextures ? 1 : 0].Get(), nullptr, 0);
+        m_RenderDeviceContext->PSSetShaderResources(0, 3, neuralSrvs);
+    } else {
+        m_TinyNeuralBudget.interrupt();
+        m_RenderDeviceContext->PSSetShaderResources(0, 2, frameSrvs);
+    }
     m_RenderDeviceContext->DrawIndexed(6, 0, 0);
-
-    // Unbind SRVs for this frame
-    ID3D11ShaderResourceView* nullSrvs[2] = {};
-    m_RenderDeviceContext->PSSetShaderResources(0, 2, nullSrvs);
+    ID3D11ShaderResourceView* nullSrvs[3] = {};
+    m_RenderDeviceContext->PSSetShaderResources(0, neuralActive ? 3 : 2, nullSrvs);
+    if (neuralActive) {
+        const uint64_t endUs = LiGetMicroseconds();
+        // CPU submission wall time only, not GPU execution duration.
+        // Do not add a GPU wait or pretend missing GPU timing is measured.
+        if (m_TinyNeuralBudget.observe(m_DecoderParams.frameRate,
+                endUs >= neuralStartUs ? endUs - neuralStartUs : 0, 0, false) !=
+                vibelight::NeuralUpscalingBudget::Reason::None) {
+            m_TinyNeuralDisabled = true;
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "D3D11 neural submission budget exceeded; conventional scaling on next frame");
+        }
+    }
 
     // Insert a fence to force the decode context to wait for the render context to finish reading
     if (m_DecodeDevice != m_RenderDevice) {
@@ -4078,6 +4131,34 @@ bool D3D11VARenderer::setupRenderingResources()
                 const D3D_SHADER_MACRO arrayDefines[] = {{"UPSCALE_ARRAY_VIEW", "1"}, {nullptr, nullptr}};
                 buildShader(nullptr, m_UpscalingShader);
                 buildShader(arrayDefines, m_UpscalingArrayShader);
+                // Explicit developer opt-in. Never modify the default or
+                // latency-sensitive adaptive presentation paths.
+                if (qEnvironmentVariableIntValue("VIBELIGHT_EXPERIMENTAL_D3D11_NEURAL") == 1 &&
+                    !m_DecoderParams.enableVrr && !m_DecoderParams.preferVrrRenderer &&
+                    m_DecoderParams.frameRate > 0 && m_DecoderParams.frameRate <= 60 &&
+                    m_DecoderParams.width > 0 && m_DecoderParams.width <= 1920 &&
+                    m_DecoderParams.height > 0 && m_DecoderParams.height <= 1080) {
+                    auto processor = std::make_unique<TinyLumaVideoProcessor>();
+                    if (SUCCEEDED(processor->initialize(m_RenderDevice.Get(), compile))) {
+                        for (int i = 0; i < 2; ++i) {
+                            ComPtr<ID3DBlob> bytes;
+                            const HRESULT result = compile(kTinyNeuralPresent, sizeof(kTinyNeuralPresent)-1,
+                                "TinyNeuralPresent", i ? arrayDefines : nullptr, nullptr,
+                                "main", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                                bytes.GetAddressOf(), nullptr);
+                            if (SUCCEEDED(result) && bytes) {
+                                if (FAILED(m_RenderDevice->CreatePixelShader(bytes->GetBufferPointer(),
+                                    bytes->GetBufferSize(), nullptr, m_TinyNeuralPixel[i].GetAddressOf())))
+                                    m_TinyNeuralPixel[i].Reset();
+                            }
+                        }
+                        if (m_TinyNeuralPixel[0] && m_TinyNeuralPixel[1])
+                            m_TinyNeural = std::move(processor);
+                    }
+                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Experimental D3D11 neural prototype: %s",
+                        m_TinyNeural ? "ready; eligible fixed-pacing SDR streams only" :
+                        "unavailable; conventional fallback retained");
+                }
             }
             FreeLibrary(compiler);
         }

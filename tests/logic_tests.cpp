@@ -554,8 +554,40 @@ static void testBottleneckConflictingMeasurements()
     CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 0);
 }
 
+static void testBottleneckHeadroomAndInvalidEdges()
+{
+    vibelight::BottleneckInputs in;
+    in.homeToWork = 881.1; in.homeUp = 372.4; in.workDown = 901.5;
+    auto verdict = vibelight::analyzeBottleneck(in);
+    CHECK(verdict.capacityMbps == 372.4);
+    CHECK(vibelight::provisionalTcpBitrate(verdict.capacityMbps, 25) == 275);
+    CHECK(vibelight::provisionalTcpBitrate(verdict.capacityMbps, 50) == 185);
+    CHECK(vibelight::provisionalTcpBitrate(verdict.capacityMbps, 10) == 335);
+    CHECK(vibelight::provisionalTcpBitrate(verdict.capacityMbps, -20) == 335);
+    CHECK(vibelight::provisionalTcpBitrate(0.5, 25) == 0);
+    in.homeUp = std::nan(""); in.workDown = 100;
+    verdict = vibelight::analyzeBottleneck(in);
+    CHECK(verdict.capacityMbps == 100);
+    CHECK(verdict.text.find("home end wasn't checked") != std::string::npos);
+    in.homeUp = -5; in.workDown = 0;
+    CHECK(vibelight::analyzeBottleneck(in).limit == vibelight::BottleneckVerdict::NotMeasured);
+    in.homeToWork = std::nan("");
+    CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 0);
+}
+
+static void testUdpProbeCandidates()
+{
+    CHECK(vibelight::udpProbeCandidatesKbps(4.9).empty());
+    CHECK(vibelight::udpProbeCandidatesKbps(std::nan("")).empty());
+    CHECK(vibelight::udpProbeCandidatesKbps(6) == std::vector<int>({5000}));
+    CHECK(vibelight::udpProbeCandidatesKbps(81) == std::vector<int>({25000, 50000, 75000, 80000}));
+    CHECK(vibelight::udpProbeCandidatesKbps(900) == std::vector<int>({25000, 50000, 75000, 100000, 125000, 150000}));
+}
+
 int main()
 {
+    testUdpProbeCandidates();
+    testBottleneckHeadroomAndInvalidEdges();
     testBottleneckConflictingMeasurements();
     testHostProfileBounds();
     testKeys();

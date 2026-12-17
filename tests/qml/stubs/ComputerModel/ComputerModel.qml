@@ -30,7 +30,8 @@ ListModel {
     function profileForComputer(index) { return { uuid: "test-host", name: "Home", monitor: "", enabled: false,
         width: 1920, height: 1080, fps: 60, bitrateKbps: 20000, adaptiveBitrate: true } }
     function chooseMonitorForComputer(index) {}
-    function findBottleneckForComputer(index) {}
+    function findBottleneckForComputer(index, includeUdp) {}
+    function provisionalBitrateMbps(capacity, headroom) { return Math.floor(capacity * (100 - headroom) / 500) * 5 }
     function cancelBottleneck() {}
     function uuidAt(index) { return index === 0 ? "test-host" : "" }
     function indexOfUuid(uuid) { return uuid === "test-host" ? 0 : -1 }

@@ -515,7 +515,12 @@ void ComputerModel::cancelBottleneck()
     }
 }
 
-void ComputerModel::findBottleneckForComputer(int computerIndex)
+int ComputerModel::provisionalBitrateMbps(double capacityMbps, int headroomPercent) const
+{
+    return vibelight::provisionalTcpBitrate(capacityMbps, headroomPercent);
+}
+
+void ComputerModel::findBottleneckForComputer(int computerIndex, bool includeUdp)
 {
     if (computerIndex < 0 || computerIndex >= m_Computers.count()) {
         return;
@@ -545,7 +550,7 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
     qInfo() << "[speedtest] bottleneck check started";
 
     const auto modelGuard = std::make_shared<QPointer<ComputerModel>>(this);
-    QThreadPool::globalInstance()->start([modelGuard, tester, computerUuid, generation]() {
+    QThreadPool::globalInstance()->start([modelGuard, tester, computerUuid, generation, includeUdp, address, httpsPort, serverCert, useTrueUid]() {
         // Posts to the GUI thread; the callback drops itself if the model is gone or the run was
         // cancelled/superseded (generation changed).
         auto post = [modelGuard, computerUuid, generation](std::function<void(ComputerModel*)> fn) {
@@ -562,7 +567,7 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
         auto progress = [&post](const QString& step) {
             post([step](ComputerModel* model) { emit model->bottleneckProgress(step); });
         };
-        auto value = [](const std::optional<double>& v) { return v ? *v : -1.0; };
+        auto value = [](const std::optional<double>& v) { return vibelight::validSpeed(v) ? *v : -1.0; };
 
         vibelight::BottleneckInputs in;
         QString hostNote;
@@ -611,6 +616,65 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
         }
 
         const vibelight::BottleneckVerdict verdict = vibelight::analyzeBottleneck(in);
+        int udpConfirmedKbps = 0;
+        QString udpStatus;
+        QVariantList udpSamples;
+        bool udpFailed = false;
+        if (includeUdp && !tester->isCancelled()) {
+            const auto candidates = vibelight::udpProbeCandidatesKbps(verdict.capacityMbps);
+            if (skipHost || candidates.empty() || serverCert.isNull() || !useTrueUid) {
+                udpStatus = ComputerModel::tr("UDP sweep unavailable: requires a measured path and a compatible paired host.");
+            } else {
+                try {
+                    NvHTTP http(address, httpsPort, serverCert, useTrueUid);
+                    const QString info = http.getServerInfo(NvHTTP::NVLL_ERROR, true);
+                    if (NvHTTP::getCurrentGame(info) != 0) {
+                        udpStatus = ComputerModel::tr("UDP sweep skipped: a stream is active.");
+                    } else if (NvHTTP::getXmlString(info, "PyroWaveUdpProbeVersion") != "1" ||
+                               NvHTTP::getXmlString(info, "PyroWaveUdpHandshakeVersion") != "1") {
+                        udpStatus = ComputerModel::tr("UDP sweep unavailable: update the host to a version with the authenticated UDP probe.");
+                    } else {
+                        const auto probe = [&](int kbps) {
+                            progress(ComputerModel::tr("Testing forward UDP at %1 Mbps…").arg(kbps / 1000));
+                            const auto sample = http.probePyroWaveUdp(kbps, 1200, tester->cancelToken(), true);
+                            // Conservative generic-path thresholds, not the more permissive
+                            // PyroWave visual-quality thresholds. Delay variation is relative
+                            // arrival timing, not absolute one-way latency or loaded RTT.
+                            const bool pass = sample.stable() && sample.lossPercent <= 0.5 &&
+                                              sample.worstWindowLossPercent <= 1.0;
+                            QVariantMap row;
+                            row["wireMbps"] = kbps / 1000;
+                            row["lossPercent"] = sample.lossPercent;
+                            row["worstWindowLossPercent"] = sample.worstWindowLossPercent;
+                            row["delayP99Ms"] = std::isfinite(sample.delayP99Ms) ? sample.delayP99Ms : -1.0;
+                            row["delayGrowthMs"] = std::isfinite(sample.delayGrowthMs) ? sample.delayGrowthMs : -1.0;
+                            row["passed"] = pass;
+                            udpSamples.append(row);
+                            return pass;
+                        };
+                        int best = 0;
+                        for (int kbps : candidates) {
+                            if (tester->isCancelled()) return;
+                            if (!probe(kbps)) break;
+                            best = kbps;
+                        }
+                        if (tester->isCancelled()) return;
+                        if (best && probe(best)) udpConfirmedKbps = best;
+                        if (tester->isCancelled()) return;
+                        udpFailed = udpConfirmedKbps == 0;
+                        udpStatus = udpFailed
+                            ? ComputerModel::tr("No forward UDP rate passed twice. Do not apply a bitrate from this sweep.")
+                            : ComputerModel::tr("Forward UDP confirmed %1 Mbps wire rate in two short probes; not a validated video bitrate.").arg(udpConfirmedKbps / 1000);
+                    }
+                } catch (const std::exception&) {
+                    // Do not expose raw transport errors or address details in the report.
+                    udpStatus = ComputerModel::tr("UDP sweep incomplete: host probe refused, timed out or failed.");
+                    udpConfirmedKbps = 0;
+                    udpFailed = true;
+                }
+            }
+        }
+        if (tester->isCancelled()) return;
 
         QVariantMap result;
         result["homeToWork"] = value(in.homeToWork);
@@ -622,6 +686,11 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
         result["hostNote"] = hostNote;
         result["verdict"] = QString::fromStdString(verdict.text);
         result["suggestedMbps"] = verdict.suggestedMbps;
+        result["capacityMbps"] = verdict.capacityMbps;
+        result["udpConfirmedMbps"] = udpConfirmedKbps / 1000;
+        result["udpFailed"] = udpFailed;
+        result["udpStatus"] = udpStatus;
+        result["udpSamples"] = udpSamples;
         result["maxBitrateKbps"] = vibelight::MaxProfileBitrateKbps;
         result["uuid"] = computerUuid;
 

@@ -38,3 +38,12 @@ jobs:
           ./test_upscaling_hook
           cc -std=c11 -Wall -Wextra -Werror tests/vulkan/benchmark_luma_hook.c $(pkg-config --cflags --libs libplacebo) -o benchmark_luma_hook
           ./benchmark_luma_hook
+          # Test only: fetch the exact upstream release asset, not a moving
+          # branch or arbitrary user URL. Verify bytes before GPU execution.
+          model="$(mktemp)"
+          trap 'rm -f "$model"' EXIT
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 524288 --output "$model" 'https://github.com/igv/FSRCNN-TensorFlow/releases/download/1.1/FSRCNNX_x2_8-0-4-1.glsl'
+          test "$(wc -c < "$model")" -eq 71296
+          printf '%s  %s\n' e800dbc5c1c95185cc82216c597724533ff5f2880179f256eef600f03e8dc2ae "$model" | sha256sum --check --strict
+          grep -Fq 'GNU Lesser General Public' "$model"
+          timeout 120 ./benchmark_luma_hook "$model"

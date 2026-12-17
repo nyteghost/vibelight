@@ -575,8 +575,18 @@ static void testBottleneckHeadroomAndInvalidEdges()
     CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 0);
 }
 
+static void testUdpProbeCandidates()
+{
+    CHECK(vibelight::udpProbeCandidatesKbps(4.9).empty());
+    CHECK(vibelight::udpProbeCandidatesKbps(std::nan("")).empty());
+    CHECK(vibelight::udpProbeCandidatesKbps(6) == std::vector<int>({5000}));
+    CHECK(vibelight::udpProbeCandidatesKbps(81) == std::vector<int>({25000, 50000, 75000, 80000}));
+    CHECK(vibelight::udpProbeCandidatesKbps(900) == std::vector<int>({25000, 50000, 75000, 100000, 125000, 150000}));
+}
+
 int main()
 {
+    testUdpProbeCandidates();
     testBottleneckHeadroomAndInvalidEdges();
     testBottleneckConflictingMeasurements();
     testHostProfileBounds();

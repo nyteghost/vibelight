@@ -13,7 +13,9 @@ NavigableDialog {
     property string saveMessage: ""
     property bool saveFailed: false
     property int headroomPercent: 25
-    readonly property int recommendation: speeds ? profileModel.provisionalBitrateMbps(speeds.capacityMbps, headroomPercent) : 0
+    readonly property real effectiveCapacity: !speeds || speeds.udpFailed ? 0 :
+        (speeds.udpConfirmedMbps > 0 ? Math.min(speeds.capacityMbps, speeds.udpConfirmedMbps) : speeds.capacityMbps)
+    readonly property int recommendation: effectiveCapacity > 0 ? profileModel.provisionalBitrateMbps(effectiveCapacity, headroomPercent) : 0
     readonly property real hostWindowWidth: Overlay.overlay ? Overlay.overlay.width : (parent ? parent.width : 480)
     readonly property real hostWindowHeight: Overlay.overlay ? Overlay.overlay.height : (parent ? parent.height : 600)
     readonly property real maxValue: speeds ? Math.max(speeds.homeToWork, speeds.homeUp, speeds.workDown, speeds.workToHome, 1) : 1
@@ -21,7 +23,7 @@ NavigableDialog {
     width: Math.min(480, Math.max(1, bottleneckDialog.hostWindowWidth - 32))
     closePolicy: Popup.CloseOnEscape
 
-    function start(index, name) {
+    function start(index, name, includeUdp) {
         var uuid = profileModel.uuidAt(index)
         if (!uuid) return
         hostId = uuid
@@ -34,7 +36,7 @@ NavigableDialog {
         running = true
         open()
         closeButton.forceActiveFocus()
-        profileModel.findBottleneckForComputer(index)
+        profileModel.findBottleneckForComputer(index, !!includeUdp)
     }
 
     function bottleneckProgress(step) {
@@ -150,7 +152,7 @@ NavigableDialog {
         }
         Label {
             visible: bottleneckDialog.speeds !== null && bottleneckDialog.recommendation > 0
-            text: bottleneckDialog.speeds ? qsTr("Provisional TCP-based bitrate: %1 Mbps").arg(bottleneckDialog.recommendation) : ""
+            text: bottleneckDialog.speeds ? (bottleneckDialog.speeds.udpConfirmedMbps > 0 ? qsTr("Provisional bitrate capped by UDP probe: %1 Mbps") : qsTr("Provisional TCP-based bitrate: %1 Mbps")).arg(bottleneckDialog.recommendation) : ""
             wrapMode: Text.Wrap
             Layout.fillWidth: true
         }
@@ -169,7 +171,7 @@ NavigableDialog {
             Accessible.role: Accessible.AlertMessage
         }
         Label {
-            text: qsTr("TCP estimate uses the selected safety headroom, not a validated streaming bitrate. UDP loss, jitter and sustainable stream bitrate are not measured. Internet speeds measured by speed.cloudflare.com.")
+            text: qsTr("Estimate uses the selected safety headroom. Optional UDP measures forward packet loss and arrival variation only; actual stream quality, loaded RTT and sustainable video bitrate are not established. Internet speeds measured by speed.cloudflare.com.")
             wrapMode: Text.Wrap
             opacity: 0.7
             font.pointSize: 9

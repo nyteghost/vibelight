@@ -452,6 +452,21 @@ inline int provisionalTcpBitrate(double capacityMbps, int headroomPercent = 25)
     return (std::max)(1, int(std::floor(safe / 5.0 + 1e-9)) * 5);
 }
 
+// Bounded opt-in forward UDP wire-rate sweep. Never exceed the lowest
+// observed forward TCP capacity or 150 Mbps. Each candidate is 2 seconds
+// in the existing authenticated host probe; a final repeat is required.
+inline std::vector<int> udpProbeCandidatesKbps(double capacityMbps)
+{
+    if (!std::isfinite(capacityMbps) || capacityMbps < 5) return {};
+    const int cap = int((std::min)(capacityMbps, 150.0) / 5.0) * 5000;
+    std::vector<int> out;
+    for (int step : {25000, 50000, 75000, 100000, 125000, 150000}) {
+        out.push_back((std::min)(cap, step));
+        if (out.back() == cap) break;
+    }
+    return out;
+}
+
 inline BottleneckVerdict analyzeBottleneck(const BottleneckInputs& raw)
 {
     BottleneckInputs in = raw;

@@ -741,8 +741,32 @@ void testCaptureLatency()
 }
 } // namespace
 
+static void testFrameTimePercentiles()
+{
+    using namespace Overlay;
+    TimingGraphPoints points(100);
+    for (size_t i = 0; i < points.size(); ++i) {
+        points[i].generation = 1;
+        points[i].backend = 2;
+        points[i].submissionIntervalUs = (i + 1) * 1000;
+    }
+    auto stats = frameTimeSummary(points, TimingGraphLane::Submit);
+    assert(stats.count == 100 && stats.latestUs == 100000);
+    assert(stats.p50Us == 50000 && stats.p95Us == 95000 && stats.p99Us == 99000);
+    assert(stats.maximumUs == 100000);
+    assert(!frameTimeSummary(points, TimingGraphLane::Display).count);
+    points[98].generation = points[99].generation = 2;
+    points[98].breakBefore = true;
+    stats = frameTimeSummary(points, TimingGraphLane::Submit);
+    assert(stats.count == 1 && stats.p50Us == 100000);
+    points[99].breakBefore = true;
+    assert(!frameTimeSummary(points, TimingGraphLane::Submit).count);
+    assert(!frameTimeSummary({}, TimingGraphLane::Submit).count);
+}
+
 int main(int argc, char** argv)
 {
+    testFrameTimePercentiles();
     testCaptureLatency();
     testLaneIntervals();
     testConfirmedDisplayRefresh();

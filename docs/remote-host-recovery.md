@@ -1,6 +1,6 @@
 # Remote host recovery (experimental)
 
-Vibelight can request recovery of a paired but offline host using an explicitly configured OpenSSH Host alias. It does not use the streaming server as the transport, install a service, store SSH passwords, or automatically restart a host. The client sends only the fixed command `vibelight-recover`, with strict host-key checking and noninteractive SSH authentication. Successful exit means the recovery command completed, not that the host is ready to stream.
+Vibelight can request recovery of a paired but offline host using an explicitly configured OpenSSH Host alias. It does not use the streaming server as the transport, install a service, store SSH passwords, or automatically restart a host. The client sends only the fixed commands `vibelight-status` or `vibelight-recover`, with strict host-key checking and noninteractive SSH authentication. Successful exit means the recovery command completed, not that the host is ready to stream.
 
 ## Host prerequisites
 
@@ -15,8 +15,26 @@ Example root-owned executable at /usr/local/libexec/vibelight-recover:
 ```sh
 #!/bin/sh
 set -eu
-[ "${SSH_ORIGINAL_COMMAND:-}" = vibelight-recover ] || exit 126
-exec /usr/bin/sudo -n -- /usr/bin/systemctl restart vibepollo-session-controller.service
+case "${SSH_ORIGINAL_COMMAND:-}" in
+    vibelight-status)
+        # Exit 0 = active; 10 = inactive/failed; 11 = transition;
+        # other codes mean unknown/unavailable. This checks units, not video.
+        for unit in vibepollo-session-controller.service vibepollo.service; do
+            load=$(/usr/bin/timeout 4 /usr/bin/systemctl show -p LoadState --value "$unit") || exit 12
+            [ "$load" = loaded ] || exit 12
+            state=$(/usr/bin/timeout 4 /usr/bin/systemctl show -p ActiveState --value "$unit") || exit 12
+            case "$state" in
+                active) ;;
+                activating|deactivating|reloading|refreshing) exit 11 ;;
+                inactive|failed) exit 10 ;;
+                *) exit 12 ;;
+            esac
+        done
+        exit 0 ;;
+    vibelight-recover)
+        exec /usr/bin/sudo -n -- /usr/bin/systemctl restart vibepollo-session-controller.service ;;
+    *) exit 126 ;;
+esac
 ```
 
 The file and parent directories must not be writable by the recovery user. Configure the recovery user's authorized_keys entry with the OpenSSH options `restrict,command="/usr/local/libexec/vibelight-recover"` preceding the dedicated public key. Restrict this account server-side as well; disable password authentication and prohibit interactive login, forwarding and other authentication methods that could bypass the forced command. Review effective sshd configuration before enabling it.
@@ -43,7 +61,7 @@ Host home-recovery
 
 Verify the server's host-key fingerprint independently before establishing trust in known_hosts. Arrange noninteractive key authentication using an appropriate local SSH agent. Do not disable host-key checks or copy private keys to the host. Work network policy must permit the connection.
 
-In Vibelight, click **Start host…** on an offline paired PC, or **Start / Restart Vibebeam…** in its context menu. Enter the alias and explicitly click Start / Restart. Vibelight remembers the alias per paired PC in its local settings. The normal host polling indicates when streaming endpoints become reachable again. If recovery times out, check host state before retrying; the remote command may still be running.
+In Vibelight, click **Start host…** on an offline paired PC, or **Start / Restart Vibebeam…** in its context menu. Enter the alias, use **Check recovery connection** first (non-disruptive), then explicitly click Start / Restart when needed. Vibelight remembers the alias per paired PC in its local settings. The normal host polling indicates when streaming endpoints become reachable again. If recovery times out, check host state before retrying; the remote command may still be running.
 
 ## Limitations and rollback
 

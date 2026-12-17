@@ -253,6 +253,16 @@ QString ComputerModel::recoveryAlias(const QString& uuid) const
 
 QString ComputerModel::recoverHost(const QString& uuid, const QString& alias)
 {
+    return runRecoveryCommand(uuid, alias, false);
+}
+
+QString ComputerModel::checkRecoveryHost(const QString& uuid, const QString& alias)
+{
+    return runRecoveryCommand(uuid, alias, true);
+}
+
+QString ComputerModel::runRecoveryCommand(const QString& uuid, const QString& alias, bool statusOnly)
+{
     if (m_RecoveryProcess) return tr("A recovery request is already running.");
     const int index = indexOfUuid(uuid);
     if (uuid.isEmpty() || index < 0) return tr("This computer is no longer in the list.");
@@ -261,7 +271,7 @@ QString ComputerModel::recoverHost(const QString& uuid, const QString& alias)
         QReadLocker lock(&computer->lock);
         if (computer->pairState != NvComputer::PS_PAIRED)
             return tr("Pair this computer before configuring recovery.");
-        if (computer->state == NvComputer::CS_ONLINE && computer->currentGameId != 0)
+        if (!statusOnly && computer->state == NvComputer::CS_ONLINE && computer->currentGameId != 0)
             return tr("A game is running on this host. End the session before recovering it.");
     }
 
@@ -306,9 +316,18 @@ QString ComputerModel::recoverHost(const QString& uuid, const QString& alias)
             complete(tr("OpenSSH could not be started."));
     });
     connect(process, static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished),
-            this, [this, process, complete](int code, QProcess::ExitStatus status) {
+            this, [this, process, complete, statusOnly](int code, QProcess::ExitStatus status) {
         if (process->property("recoveryTimedOut").toBool())
-            complete(tr("Recovery timed out. The remote action may still be running. Check the host before retrying."));
+            complete(statusOnly ? tr("Status check timed out. No restart was requested.") :
+                     tr("Recovery timed out. The remote action may still be running. Check the host before retrying."));
+        else if (statusOnly && status == QProcess::NormalExit && code == 0)
+            complete(tr("Recovery connection authenticated. Both services report active; streaming readiness is not verified."));
+        else if (statusOnly && status == QProcess::NormalExit && code == 10)
+            complete(tr("Recovery connection authenticated. A host service is inactive or failed."));
+        else if (statusOnly && status == QProcess::NormalExit && code == 11)
+            complete(tr("Recovery connection authenticated. A service transition is in progress. Check again before restarting."));
+        else if (statusOnly)
+            complete(tr("Status check failed. Verify SSH access and the host helper version. No restart was requested."));
         else if (status == QProcess::NormalExit && code == 0)
             complete(tr("Recovery command completed. Wait for the computer's normal online status; streaming readiness is not yet verified."));
         else
@@ -325,9 +344,10 @@ QString ComputerModel::recoverHost(const QString& uuid, const QString& alias)
         QStringLiteral("-oClearAllForwardings=yes"), QStringLiteral("-oForwardAgent=no"),
         QStringLiteral("-oForwardX11=no"), QStringLiteral("-oPermitLocalCommand=no"),
         QStringLiteral("-oControlMaster=no"), QStringLiteral("-oControlPath=none"),
-        QStringLiteral("-oRemoteCommand=none"), alias, QStringLiteral("vibelight-recover")
+        QStringLiteral("-oRemoteCommand=none"), alias,
+        statusOnly ? QStringLiteral("vibelight-status") : QStringLiteral("vibelight-recover")
     };
-    deadline->start(90000);
+    deadline->start(statusOnly ? 30000 : 90000);
     process->start(ssh, args, QIODevice::ReadOnly);
     return {};
 }

@@ -55,6 +55,7 @@ public:
     // Explicitly configured, independently authenticated SSH recovery.
     Q_INVOKABLE QString recoveryAlias(const QString& uuid) const;
     Q_INVOKABLE QString recoverHost(const QString& uuid, const QString& alias);
+    Q_INVOKABLE QString checkRecoveryHost(const QString& uuid, const QString& alias);
 
     Q_INVOKABLE void renameComputer(int computerIndex, QString name);
 
@@ -99,6 +100,7 @@ private slots:
     void handlePairingCompleted(NvComputer* computer, QString error);
 
 private:
+    QString runRecoveryCommand(const QString& uuid, const QString& alias, bool statusOnly);
     QProcess* m_RecoveryProcess = nullptr;
     QVector<NvComputer*> m_Computers;
     QHash<QString, quint64> m_MonitorRequestGenerations;

@@ -592,6 +592,21 @@ CenteredGridView {
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
             }
+            Button {
+                objectName: "checkHostRecoveryButton"
+                text: qsTr("Check recovery connection")
+                enabled: !hostRecoveryDialog.running && recoveryAliasField.text.length > 0
+                Layout.fillWidth: true
+                onClicked: {
+                    hostRecoveryDialog.running = true
+                    hostRecoveryDialog.recoveryMessage = qsTr("Checking recovery connection…")
+                    var error = computerModel.checkRecoveryHost(hostRecoveryDialog.uuid, recoveryAliasField.text)
+                    if (error) {
+                        hostRecoveryDialog.running = false
+                        hostRecoveryDialog.recoveryMessage = error
+                    }
+                }
+            }
             RowLayout {
                 Button {
                     objectName: "confirmHostRecoveryButton"

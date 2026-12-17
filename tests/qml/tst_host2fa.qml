@@ -38,6 +38,13 @@ Item {
             verify(!confirm.enabled)
             field.text = "home-recovery"
             verify(confirm.enabled)
+            var check = findChild(pc, "checkHostRecoveryButton")
+            check.clicked()
+            compare(pc.computerModel.recoveryCount, 0)
+            compare(pc.computerModel.recoveryCheckCount, 1)
+            verify(!confirm.enabled)
+            pc.computerModel.deliverRecovery("Status checked")
+            verify(confirm.enabled)
             confirm.clicked()
             compare(pc.computerModel.recoveryCount, 1)
             compare(pc.computerModel.lastRecoveryAlias, "home-recovery")

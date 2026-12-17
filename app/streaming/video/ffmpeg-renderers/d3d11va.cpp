@@ -296,6 +296,7 @@ D3D11VARenderer::~D3D11VARenderer()
 
     m_VideoVertexBuffer.Reset();
     m_UpscalingShader.Reset();
+    m_UpscalingArrayShader.Reset();
     for (auto& shader : m_VideoPixelShaders) {
         shader.Reset();
     }
@@ -1272,7 +1273,9 @@ void D3D11VARenderer::bindColorConversion(bool frameChanged, AVFrame* frame)
     else {
         // We'll need to use the generic 4:2:0 shader for this colorspace and color range combo
         ID3D11PixelShader* shader = m_VideoPixelShaders[PixelShaders::GENERIC_YUV_420].Get();
-        if (m_UpscalingShader && m_TextureFormat == DXGI_FORMAT_NV12 &&
+        ID3D11PixelShader* enhancementShader = m_BindDecoderOutputTextures ?
+            m_UpscalingArrayShader.Get() : m_UpscalingShader.Get();
+        if (enhancementShader && m_TextureFormat == DXGI_FORMAT_NV12 &&
             !(m_DecoderParams.videoFormat & VIDEO_FORMAT_MASK_10BIT)) {
             SDL_Rect src = {0, 0, frame->width, frame->height};
             SDL_Rect dst = {0, 0, m_DisplayWidth, m_DisplayHeight};
@@ -1282,8 +1285,14 @@ void D3D11VARenderer::bindColorConversion(bool frameChanged, AVFrame* frame)
                                  frame->color_trc == AVCOL_TRC_ARIB_STD_B67;
                 if (vibelight::upscalingMode(m_DecoderParams.gpuUpscalingMode,
                     src.w, src.h, dst.w, dst.h, hdr) != vibelight::UpscalingMode::Off)
-                    shader = m_UpscalingShader.Get();
+                    shader = enhancementShader;
             }
+        }
+        const bool active = shader == enhancementShader && enhancementShader != nullptr;
+        if (active != m_UpscalingActive) {
+            m_UpscalingActive = active;
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "D3D11 experimental upscaling %s",
+                active ? "active" : "bypassed");
         }
         m_RenderDeviceContext->PSSetShader(shader, nullptr, 0);
     }
@@ -4054,20 +4063,27 @@ bool D3D11VARenderer::setupRenderingResources()
             const auto compile = reinterpret_cast<decltype(&D3DCompile)>(
                 GetProcAddress(compiler, "D3DCompile"));
             if (compile) {
-                ComPtr<ID3DBlob> bytecode;
-                const HRESULT compiled = compile(kD3D11UpscalingShader, sizeof(kD3D11UpscalingShader) - 1,
-                    "VibelightUpscaler", nullptr, nullptr, "main", "ps_5_0",
-                    D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, bytecode.GetAddressOf(), nullptr);
-                if (SUCCEEDED(compiled) && bytecode) {
-                    if (FAILED(m_RenderDevice->CreatePixelShader(bytecode->GetBufferPointer(),
-                            bytecode->GetBufferSize(), nullptr, m_UpscalingShader.GetAddressOf())))
-                        m_UpscalingShader.Reset();
-                }
+                const auto buildShader = [&](const D3D_SHADER_MACRO* defines,
+                                              ComPtr<ID3D11PixelShader>& shader) {
+                    ComPtr<ID3DBlob> bytecode;
+                    const HRESULT compiled = compile(kD3D11UpscalingShader, sizeof(kD3D11UpscalingShader) - 1,
+                        "VibelightUpscaler", defines, nullptr, "main", "ps_5_0",
+                        D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, bytecode.GetAddressOf(), nullptr);
+                    if (SUCCEEDED(compiled) && bytecode) {
+                        if (FAILED(m_RenderDevice->CreatePixelShader(bytecode->GetBufferPointer(),
+                                bytecode->GetBufferSize(), nullptr, shader.GetAddressOf())))
+                            shader.Reset();
+                    }
+                };
+                const D3D_SHADER_MACRO arrayDefines[] = {{"UPSCALE_ARRAY_VIEW", "1"}, {nullptr, nullptr}};
+                buildShader(nullptr, m_UpscalingShader);
+                buildShader(arrayDefines, m_UpscalingArrayShader);
             }
             FreeLibrary(compiler);
         }
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Experimental D3D11 upscaler: %s",
-            m_UpscalingShader ? "shader ready (eligible SDR enlargement only)" : "unavailable; standard scaling retained");
+            m_UpscalingShader && m_UpscalingArrayShader ? "both shader variants ready" :
+            m_UpscalingShader || m_UpscalingArrayShader ? "partial shader support; baseline fallback retained" : "unavailable; standard scaling retained");
     }
 
     // We use a common sampler for all pixel shaders

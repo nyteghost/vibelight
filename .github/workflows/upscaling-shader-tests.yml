@@ -1,0 +1,29 @@
+name: GPU upscaling shader tests
+on:
+  push:
+    paths:
+      - 'app/streaming/video/ffmpeg-renderers/d3d11upscalingshader.h'
+      - 'tests/d3d11/test_upscaling_shader.cpp'
+      - '.github/workflows/upscaling-shader-tests.yml'
+  pull_request:
+    paths:
+      - 'app/streaming/video/ffmpeg-renderers/d3d11upscalingshader.h'
+      - 'tests/d3d11/test_upscaling_shader.cpp'
+      - '.github/workflows/upscaling-shader-tests.yml'
+permissions:
+  contents: read
+jobs:
+  d3d11-shader:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Compile and exercise shader variants on WARP
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "MSVC unavailable" }
+          $dev = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          $command = 'call "' + $dev + '" -arch=x64 && cl /nologo /std:c++17 /EHsc /Iapp tests\d3d11\test_upscaling_shader.cpp /Fe:upscaling_shader_test.exe /link d3d11.lib d3dcompiler.lib dxguid.lib && upscaling_shader_test.exe'
+          cmd.exe /d /c $command
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

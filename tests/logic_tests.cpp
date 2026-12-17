@@ -2,6 +2,10 @@
 //   g++ -std=c++17 -Wall -Wextra -I app tests/logic_tests.cpp -o logic_tests && ./logic_tests
 
 #include "streaming/vibelight_logic.h"
+#include "streaming/video/framegenerationpolicy.h"
+#include "streaming/video/generatedslotcontroller.h"
+#include "streaming/video/framegenerationbudget.h"
+#include "streaming/video/framegenerationscheduler.h"
 #include "settings/hostprofile.h"
 
 #include <cmath>
@@ -554,8 +558,140 @@ static void testBottleneckConflictingMeasurements()
     CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 0);
 }
 
+static void testFrameGenerationPlan()
+{
+    using namespace vibelight::framegen;
+    CHECK(eligible(2,60,120,1280,720,false,false));
+    CHECK(eligible(3,40,120,1280,720,false,false));
+    CHECK(eligible(4,30,120,1280,720,false,false));
+    CHECK(!eligible(2,60,144,1280,720,false,false));
+    CHECK(!eligible(2,60,120,1920,1080,false,false));
+    CHECK(!eligible(2,60,120,1280,720,true,false));
+    CHECK(!eligible(2,60,120,1280,720,false,true));
+    Source a{41,100000,7}, b{42,116666,7};
+    auto p=plan(a,b,2,16666,116666,1000,false);
+    CHECK(p.count==1 && p.targetUs[0]==124999 && p.phase[0]==0.5f);
+    p=plan(a,b,4,16666,116666,1000,false);
+    CHECK(p.count==3 && p.targetUs[0]==120832 && p.targetUs[2]==129165);
+    p=plan(a,b,4,16666,124000,1000,false);
+    CHECK(p.count==1 && p.phase[0]==0.75f);
+    CHECK(!plan(a,b,2,16666,125000,1000,false).count);
+    CHECK(!plan(a,b,2,16666,116666,1000,true).count);
+    b.id=43;CHECK(!plan(a,b,2,16666,116666,1000,false).count);
+    b.id=42;b.epoch=8;CHECK(!plan(a,b,2,16666,116666,1000,false).count);
+    b.epoch=7;b.timeUs=140000;CHECK(!plan(a,b,2,16666,116666,1000,false).count);
+}
+
+static void testGeneratedSlotController()
+{
+    using namespace vibelight::framegen;
+    using Controller=GeneratedSlotController;
+    Controller c;
+    Source a{41,100000,7},b{42,116666,7};
+    CHECK(c.startPair(a,b,4,16666,false));
+    CHECK(c.counters().planned==3);
+    CHECK(!c.startPair(a,b,4,16666,false));
+    auto d=c.take(116666,1000,500,133332,1500,false);
+    CHECK(!d.ticket.token && d.wakeUs==119332);
+    d=c.take(119332,1000,500,133332,1500,false);
+    CHECK(d.ticket.token && d.ticket.targetUs==120832 && d.ticket.phase==0.25f);
+    auto token=d.ticket.token;
+    CHECK(!c.take(119400,1000,500,133332,1500,false).ticket.token);
+    CHECK(c.authorize(token,120800,133332,1500,false));
+    CHECK(c.finish(token,Controller::Result::Accepted));
+    CHECK(!c.finish(token,Controller::Result::Accepted));
+    d=c.take(124500,1000,500,133332,1500,false);
+    CHECK(!d.ticket.token && d.wakeUs==127665); // midpoint late
+    d=c.take(127665,1000,500,133332,1500,false);
+    CHECK(d.ticket.token && d.ticket.phase==0.75f);
+    CHECK(!c.authorize(d.ticket.token,128000,133332,1500,true));
+    CHECK(!c.finish(d.ticket.token,Controller::Result::Accepted));
+    CHECK(c.counters().accepted==1 && c.counters().late==1 &&
+          c.counters().realPriority==1 && c.counters().issued==2);
+    a=b;b={43,133332,7};
+    CHECK(c.startPair(a,b,2,16666,false));
+    CHECK(!c.take(133332,0,500,149998,1500,false).ticket.token);
+    CHECK(c.counters().unsafeBudget==1);
+    a=b;b={44,149998,7};
+    CHECK(c.startPair(a,b,2,16666,false));
+    d=c.take(156831,1000,500,166664,1500,false);
+    CHECK(d.ticket.token);
+    CHECK(c.authorize(d.ticket.token,157000,166664,1500,false));
+    CHECK(c.finish(d.ticket.token,Controller::Result::Failed));
+    a=b;b={45,166664,7};
+    CHECK(c.startPair(a,b,2,16666,false));
+    CHECK(!c.take(166664,1000,500,170000,1500,false).ticket.token);
+    CHECK(c.counters().realPriority==2);
+    a=b;b={46,183330,7};
+    CHECK(c.startPair(a,b,4,16666,false));
+    c.resetEpoch();
+    CHECK(c.counters().cancelled==3);
+    CHECK(!c.take(184000,1000,500,199996,1500,false).ticket.token);
+    CHECK(c.startPair(a,b,2,16666,false));
+    d=c.take(190163,1000,500,199996,1500,false);
+    CHECK(d.ticket.token);
+    CHECK(!c.authorize(d.ticket.token,191664,199996,1500,false));
+    CHECK(c.counters().late==2);
+    CHECK(c.counters().failed==1);
+    const auto& stats=c.counters();
+    CHECK(stats.planned==stats.accepted+stats.failed+stats.late+
+          stats.realPriority+stats.unsafeBudget+stats.cancelled);
+    CHECK(!c.startPair({46,183330,7},{48,199996,7},2,16666,false));
+    CHECK(!c.startPair({48,199996,7},{49,216662,8},2,16666,false));
+    CHECK(!c.startPair({1,100000,9},{2,116666,9},2,16666,true));
+}
+
+static void testFrameGenerationBudget()
+{
+    using namespace vibelight::framegen;
+    WorkBudget budget;budget.reset(7);
+    CHECK(!budget.estimate(100000).valid);
+    for(uint64_t i=1;i<=4;i++){
+        CHECK(budget.observe({WorkKind::Pair,7,100000+i,2000},101000));
+        CHECK(budget.observe({WorkKind::Phase,7,100000+i,1000},101000));
+    }
+    auto e=budget.estimate(101000);
+    CHECK(e.valid&&e.pairUs==2750&&e.phaseUs==1500);
+    CHECK(budget.allows(101000,16666,4,6000));
+    CHECK(!budget.allows(101000,16666,4,11000));
+    CHECK(!budget.allows(101000,16666,4,0));
+    CHECK(!budget.observe({WorkKind::Pair,6,101001,1},101001));
+    CHECK(!budget.observe({WorkKind::Pair,7,100004,1},101001));
+    CHECK(!budget.observe({WorkKind::Pair,7,101002,1},101001));
+    CHECK(budget.observe({WorkKind::Phase,7,102000,4000},102000));
+    CHECK(!budget.allows(102000,16666,4,1000));
+    CHECK(!budget.estimate(700000).valid);
+    budget.reset(8);
+    CHECK(!budget.observe({WorkKind::Pair,7,700001,100},700001));
+    CHECK(!budget.estimate(700001).valid);
+}
+
+static void testGeneratedSchedulerWindow()
+{
+    using namespace vibelight::framegen;
+    RealAnchor a{41,100000,true},b{42,116666,true};
+    auto w=schedulerWindow(a,b,4,16666,101000,116000,1000,1000);
+    CHECK(w.count==3&&w.targets[0]==104166&&w.targets[2]==112499);
+    CHECK(w.phases[0]==0.25f&&w.phases[2]==0.75f);
+    w=schedulerWindow(a,b,4,16666,107500,114000,1000,2000);
+    CHECK(w.count==0); // early slots late, last overlaps real guard
+    w=schedulerWindow(a,b,4,16666,107500,116000,1000,1000);
+    CHECK(w.count==1&&w.targets[0]==112499);
+    CHECK(!schedulerWindow(a,b,2,16666,101000,108000,1000,1000).count);
+    CHECK(!schedulerWindow(a,b,2,16666,101000,116000,0,1000).count);
+    CHECK(!schedulerWindow(a,b,2,16666,101000,116000,1000,0).count);
+    b.id=43;CHECK(!schedulerWindow(a,b,4,16666,101000,116000,1000,1000).count);
+    b.id=42;b.valid=false;CHECK(!schedulerWindow(a,b,4,16666,101000,116000,1000,1000).count);
+    a={UINT32_MAX,100000,true};b={0,116666,true};
+    CHECK(schedulerWindow(a,b,2,16666,101000,116000,1000,1000).count==1);
+}
+
 int main()
 {
+    testGeneratedSchedulerWindow();
+    testFrameGenerationBudget();
+    testGeneratedSlotController();
+    testFrameGenerationPlan();
     testBottleneckConflictingMeasurements();
     testHostProfileBounds();
     testKeys();

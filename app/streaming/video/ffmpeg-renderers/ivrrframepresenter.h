@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <memory>
 #include "pacer/vrr/presentationtiming.h"
+#include "../framegenerationscheduler.h"
+#include <functional>
 
 struct AVFrame;
 class VrrPreparedFrame;
@@ -416,6 +418,36 @@ public:
     // Pre-launch query on the selected renderer and output. Playback rechecks its real window.
     virtual bool probeNativePresentation(bool /*allowTearing*/, bool /*borderless*/) { return false; }
     virtual bool probeUltraLowLatencyVrr() const { return false; }
+
+    // Experimental fixed-refresh synthetic presentation contract. Default
+    // off: a backend must isolate native submission identities, maintain
+    // decoder surface fences and never perturb real-frame feedback.
+    struct GeneratedWindowRequest {
+        AVFrame* previous=nullptr;
+        AVFrame* next=nullptr;
+        uint64_t nextDecodeBoundary=0;
+        uint64_t realRenderDeadlineUs=0;
+        uint64_t guardUs=0;
+        vibelight::framegen::SchedulerWindow generatedWindow{};
+    };
+    struct GeneratedWindowResult {
+        unsigned accepted=0; // native API acceptance only; not displayed
+        unsigned attempted=0;
+    };
+    virtual int generatedFrameFactor() const { return 0; }
+    // Fresh conservative estimate for pair preparation and one synthetic
+    // output including draw/submit. Zero disables scheduling. No GPU waits.
+    virtual uint64_t generatedPreparationBudgetUs() const { return 0; }
+    // Called only on worker before the next real-frame render. Borrowed
+    // sources must not escape this call. No sleeps, blocking admission,
+    // real-frame rescheduling or retries; check interrupt immediately before
+    // each native submit. Never report generated submissions through normal
+    // real-frame capture, cadence or decoder telemetry.
+    virtual GeneratedWindowResult submitGeneratedWindow(
+        const GeneratedWindowRequest&, const std::function<bool()>&)
+    {
+        return {};
+    }
 
     virtual bool supportsGapRefresh() const { return false; }
     // Called by the idle pacing worker. Reuse only previously displayed

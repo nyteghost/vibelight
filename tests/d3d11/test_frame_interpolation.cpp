@@ -10,6 +10,7 @@
 #include "streaming/video/ffmpeg-renderers/d3d11framegenerationprocessor.h"
 #include "streaming/video/ffmpeg-renderers/d3d11framedecodersnapshot.h"
 #include "streaming/video/ffmpeg-renderers/d3d11framegenerationpipeline.h"
+#include "streaming/video/ffmpeg-renderers/d3d11generatedvideodraw.h"
 #include <chrono>
 #include <thread>
 using Microsoft::WRL::ComPtr;
@@ -124,6 +125,40 @@ static void testDecoderSnapshots(ID3D11Device* d,ID3D11DeviceContext* ctx,FrameG
     for(UINT row=0;row<h/2;row++)for(UINT x=0;x<w;x++)
         require(std::abs(c[row*w+x]-uv[row*pw+x]/255.0f)<0.00001f,"NV12 chroma mismatch");
     std::puts("Actual synthetic NV12 WARP plane snapshot passed");
+}
+static void testGeneratedDraw(ID3D11Device* d,ID3D11DeviceContext* ctx){
+    GeneratedVideoDraw draw;check(draw.initialize(d,&D3DCompile),"generated draw init");
+    FrameGenerationProcessor proc;check(proc.initialize(d,&D3DCompile),"draw processor init");
+    constexpr UINT w=32,h=32,tw=64,th=32;
+    D3D11_TEXTURE2D_DESC td{};td.Width=tw;td.Height=th;td.ArraySize=1;td.MipLevels=1;
+    td.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;td.SampleDesc.Count=1;td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> target;ComPtr<ID3D11RenderTargetView> rtv;
+    check(d->CreateTexture2D(&td,nullptr,target.GetAddressOf()),"generated RGB target");
+    check(d->CreateRenderTargetView(target.Get(),nullptr,rtv.GetAddressOf()),"generated RTV");
+    for(int limited=0;limited<2;limited++){
+        std::vector<float> y(w*h,0.5f),uv(w*h/2);
+        for(size_t i=0;i<uv.size();i+=2){uv[i]=100.0f/255;uv[i+1]=160.0f/255;}
+        auto a=makeSurface(d,w,h,DXGI_FORMAT_R32_FLOAT,y.data());
+        auto c=makeSurface(d,w/2,h/2,DXGI_FORMAT_R32G32_FLOAT,uv.data());
+        require(proc.beginPair(ctx,{a.srv.Get(),c.srv.Get()},{a.srv.Get(),c.srv.Get()},w,h),"draw source pair");
+        auto o=proc.render(ctx,0.5f);
+        require(!draw.draw(ctx,rtv.Get(),o.luma,o.chroma,w,h,limited,false),"unknown color accepted");
+        require(!draw.draw(ctx,rtv.Get(),o.luma,o.chroma,w+2,h,limited,true),"invalid dimensions accepted");
+        require(draw.draw(ctx,rtv.Get(),o.luma,o.chroma,w,h,limited,true),"generated RGB draw");
+        auto pixels=readback(d,ctx,target.Get(),4);
+        float lum=(0.5f-(limited?16.0f/255:0))*(limited?255.0f/219:1);
+        float u=(100.0f/255-128.0f/255)*(limited?255.0f/224:1);
+        float v=(160.0f/255-128.0f/255)*(limited?255.0f/224:1);
+        float expected[]={lum+1.5748f*v,lum-0.187324f*u-0.468124f*v,lum+1.8556f*u,1};
+        for(UINT row=0;row<th;row++)for(UINT x=0;x<tw;x++)for(UINT ch=0;ch<4;ch++){
+            float want=(x<16||x>=48)?(ch==3?1.0f:0.0f):expected[ch];
+            float actual=pixels[(row*tw+x)*4+ch];
+            require(std::isfinite(actual)&&std::abs(actual-want)<0.0001f,"generated RGB/letterbox mismatch");
+        }
+        proc.invalidate();
+        std::printf("Generated BT.709 %s-range RGB draw and letterbox passed\n",limited?"limited":"full");
+    }
+    ctx->ClearState();
 }
 static void testPipeline(ID3D11Device* d,ID3D11DeviceContext* ctx){
     using Pipeline=FrameGenerationPipeline;
@@ -330,6 +365,7 @@ int main(){
         puts("Pruned/exhaustive full-field and all-phase parity passed (10 fixtures)");
         testDecoderSnapshots(d.Get(),ctx.Get(),processor);
         testPipeline(d.Get(),ctx.Get());
+        testGeneratedDraw(d.Get(),ctx.Get());
         puts("D3D11 standalone planar motion estimation and interpolation passed");
         return 0;
     }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}

@@ -696,12 +696,13 @@ QString SystemProperties::checkPs5Address(const QString& address)
     query.append('\0');
     connect(socket, &QUdpSocket::readyRead, this, [socket, target, finish, seen = 0]() mutable {
         while (socket->hasPendingDatagrams()) {
+            const auto size = socket->pendingDatagramSize();
             const auto datagram = socket->receiveDatagram(2048);
             if (++seen > 128) {
                 finish(tr("Too many UDP responses; console check stopped."));
                 return;
             }
-            if (datagram.senderAddress() != target) continue;
+            if (size < 1 || size > 2048 || datagram.senderAddress() != target) continue;
             const QByteArray payload = datagram.data();
             const auto state = vibelight::parsePs5Discovery(
                 std::string_view(payload.constData(), size_t(payload.size())));

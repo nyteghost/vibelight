@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <string_view>
 
 namespace vibelight {
@@ -13,7 +14,7 @@ inline std::string_view trimDiscovery(std::string_view s)
 inline bool discoveryKeyEqual(std::string_view a, std::string_view b)
 {
     if (a.size() != b.size()) return false;
-    for (size_t i = 0; i < a.size(); ++i) {
+    for (std::size_t i = 0; i < a.size(); ++i) {
         char c = a[i];
         if (c >= 'A' && c <= 'Z') c = char(c + ('a' - 'A'));
         if (c != b[i]) return false;

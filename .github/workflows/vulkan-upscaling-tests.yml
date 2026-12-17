@@ -24,6 +24,13 @@ jobs:
         run: |
           pkg-config --modversion libplacebo
           cc -std=c11 -Wall -Wextra -Werror tests/vulkan/test_upscaling_hook.c $(pkg-config --cflags --libs libplacebo) -o test_upscaling_hook
-          export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
-          test -f "$VK_DRIVER_FILES"
+          # Mesa packages use either lvp_icd.json or lvp_icd.x86_64.json.
+          ls -l /usr/share/vulkan/icd.d/
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -type f -name "lvp_icd*.json" -print -quit)
+          if [ -z "$icd" ]; then echo "Lavapipe ICD missing"; exit 1; fi
+          export VK_DRIVER_FILES="$icd"
+          export VK_ICD_FILENAMES="$icd"
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          echo "Using $icd"
           ./test_upscaling_hook

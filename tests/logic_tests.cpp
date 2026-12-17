@@ -2,6 +2,7 @@
 //   g++ -std=c++17 -Wall -Wextra -I app tests/logic_tests.cpp -o logic_tests && ./logic_tests
 
 #include "streaming/vibelight_logic.h"
+#include "streaming/video/upscalingpolicy.h"
 #include "settings/hostprofile.h"
 
 #include <cmath>
@@ -554,8 +555,23 @@ static void testBottleneckConflictingMeasurements()
     CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 0);
 }
 
+static void testExperimentalUpscalingPolicy()
+{
+    using vibelight::UpscalingMode;
+    using vibelight::upscalingMode;
+    CHECK(upscalingMode(0, 1280, 720, 1920, 1080, false) == UpscalingMode::Off);
+    CHECK(upscalingMode(1, 1280, 720, 1920, 1080, false) == UpscalingMode::Quality);
+    CHECK(upscalingMode(2, 1280, 720, 1920, 1080, false) == UpscalingMode::Sharp);
+    CHECK(upscalingMode(1, 1920, 1080, 1920, 1080, false) == UpscalingMode::Off);
+    CHECK(upscalingMode(1, 1920, 1080, 1280, 720, false) == UpscalingMode::Off);
+    CHECK(upscalingMode(1, 1280, 720, 1920, 1080, true) == UpscalingMode::Off);
+    CHECK(upscalingMode(3, 1280, 720, 1920, 1080, false) == UpscalingMode::Off);
+    CHECK(upscalingMode(2, 0, 720, 1920, 1080, false) == UpscalingMode::Off);
+}
+
 int main()
 {
+    testExperimentalUpscalingPolicy();
     testBottleneckConflictingMeasurements();
     testHostProfileBounds();
     testKeys();

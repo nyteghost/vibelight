@@ -6,6 +6,9 @@
 #include "streaming/session.h"
 #include "streaming/streamutils.h"
 #include "streaming/video/vrrrenderpolicy.h"
+#include "streaming/video/upscalingpolicy.h"
+#include <libplacebo/filters.h>
+#include <QtGlobal>
 
 #include <Limelight.h>
 
@@ -2999,7 +3002,17 @@ bool PlVkRenderer::renderMappedImage(pl_renderer renderer, const pl_frame& sourc
 
     targetFrame.num_overlays = int(overlays.size());
     targetFrame.overlays = overlays.data();
-    return pl_render_image(renderer, &source, &targetFrame, &params);
+    // Developer opt-in only; baseline path stays byte-for-byte identical.
+    // Do not add a GPU copy, force a renderer switch, or change HDR handling.
+    static const int mode = qEnvironmentVariableIntValue("VIBELIGHT_EXPERIMENTAL_UPSCALER");
+    const auto enhancement = vibelight::upscalingMode(mode, src.w, src.h, dst.w, dst.h,
+        pl_color_space_is_hdr(&source.color) || pl_color_space_is_hdr(&targetFrame.color));
+    if (enhancement == vibelight::UpscalingMode::Off)
+        return pl_render_image(renderer, &source, &targetFrame, &params);
+    auto enhanced = params;
+    enhanced.upscaler = enhancement == vibelight::UpscalingMode::Sharp
+        ? &pl_filter_ewa_lanczossharp : &pl_filter_ewa_lanczos;
+    return pl_render_image(renderer, &source, &targetFrame, &enhanced);
 }
 
 void PlVkRenderer::renderFrame(AVFrame *frame)

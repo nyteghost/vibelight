@@ -4,6 +4,12 @@
 #include <QThreadPool>
 #include <QThread>
 #include <QSettings>
+#include <QProcess>
+#include <QTimer>
+#include <QFileInfo>
+#include <QDir>
+#include <QRegularExpression>
+#include <QCryptographicHash>
 #include <QPointer>
 #include <QCoreApplication>
 #include <memory>
@@ -15,6 +21,14 @@
 #include <QDebug>
 #include <QUrl>
 #include "settings/hostprofilestore.h"
+
+namespace {
+QString recoverySettingsKey(const QString& uuid)
+{
+    return QStringLiteral("hostRecovery/") + QString::fromLatin1(
+        QCryptographicHash::hash(uuid.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+}
 
 ComputerModel::ComputerModel(QObject* object)
     : QAbstractListModel(object) {}
@@ -194,6 +208,7 @@ void ComputerModel::deleteComputer(int computerIndex)
 {
     Q_ASSERT(computerIndex < m_Computers.count());
 
+    QSettings().remove(recoverySettingsKey(uuidAt(computerIndex)));
     beginRemoveRows(QModelIndex(), computerIndex, computerIndex);
 
     // m_Computer[computerIndex] will be deleted by this call
@@ -227,6 +242,94 @@ void ComputerModel::wakeComputer(int computerIndex)
 
     DeferredWakeHostTask* wakeTask = new DeferredWakeHostTask(m_Computers[computerIndex]);
     QThreadPool::globalInstance()->start(wakeTask);
+}
+
+
+QString ComputerModel::recoveryAlias(const QString& uuid) const
+{
+    if (uuid.isEmpty() || indexOfUuid(uuid) < 0) return {};
+    return QSettings().value(recoverySettingsKey(uuid)).toString();
+}
+
+QString ComputerModel::recoverHost(const QString& uuid, const QString& alias)
+{
+    if (m_RecoveryProcess) return tr("A recovery request is already running.");
+    const int index = indexOfUuid(uuid);
+    if (uuid.isEmpty() || index < 0) return tr("This computer is no longer in the list.");
+    {
+        const auto* computer = m_Computers[index];
+        QReadLocker lock(&computer->lock);
+        if (computer->pairState != NvComputer::PS_PAIRED)
+            return tr("Pair this computer before configuring recovery.");
+        if (computer->state == NvComputer::CS_ONLINE && computer->currentGameId != 0)
+            return tr("A game is running on this host. End the session before recovering it.");
+    }
+
+    // Only a manually configured OpenSSH Host alias, never a network-discovered
+    // address, command string, option, password, or shell fragment.
+    static const QRegularExpression validAlias(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\z"));
+    if (!validAlias.match(alias).hasMatch())
+        return tr("Enter an SSH Host alias containing only letters, digits, dots, underscores or hyphens.");
+#ifdef Q_OS_WIN
+    const QString ssh = QDir(QString::fromLocal8Bit(qgetenv("SystemRoot")))
+        .filePath(QStringLiteral("System32/OpenSSH/ssh.exe"));
+    if (!QDir::isAbsolutePath(ssh))
+        return tr("Windows OpenSSH Client could not be located.");
+#else
+    const QString ssh = QStringLiteral("/usr/bin/ssh");
+#endif
+    if (!QFileInfo(ssh).isExecutable())
+        return tr("OpenSSH Client is not installed at the expected system location.");
+
+    QSettings settings;
+    settings.setValue(recoverySettingsKey(uuid), alias);
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+        return tr("Could not save the recovery alias.");
+
+    auto* process = new QProcess(this);
+    m_RecoveryProcess = process;
+    process->setStandardInputFile(QProcess::nullDevice());
+    process->setStandardOutputFile(QProcess::nullDevice());
+    process->setStandardErrorFile(QProcess::nullDevice());
+    auto* deadline = new QTimer(process);
+    deadline->setSingleShot(true);
+    auto complete = [this, process, deadline, uuid](const QString& message) {
+        if (m_RecoveryProcess != process) return;
+        deadline->stop();
+        m_RecoveryProcess = nullptr;
+        process->deleteLater();
+        emit recoveryCompleted(uuid, message);
+    };
+    connect(process, &QProcess::errorOccurred, this, [this, complete](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            complete(tr("OpenSSH could not be started."));
+    });
+    connect(process, static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished),
+            this, [this, process, complete](int code, QProcess::ExitStatus status) {
+        if (process->property("recoveryTimedOut").toBool())
+            complete(tr("Recovery timed out. The remote action may still be running. Check the host before retrying."));
+        else if (status == QProcess::NormalExit && code == 0)
+            complete(tr("Recovery command completed. Wait for the computer's normal online status; streaming readiness is not yet verified."));
+        else
+            complete(tr("Recovery failed. Check the SSH alias, trusted host key, network, and restricted recovery command. The remote action may have started."));
+    });
+    connect(deadline, &QTimer::timeout, this, [process]() {
+        process->setProperty("recoveryTimedOut", true);
+        process->kill();
+    });
+    const QStringList args = {
+        QStringLiteral("-n"), QStringLiteral("-T"),
+        QStringLiteral("-oBatchMode=yes"), QStringLiteral("-oStrictHostKeyChecking=yes"),
+        QStringLiteral("-oConnectTimeout=8"), QStringLiteral("-oConnectionAttempts=1"),
+        QStringLiteral("-oClearAllForwardings=yes"), QStringLiteral("-oForwardAgent=no"),
+        QStringLiteral("-oForwardX11=no"), QStringLiteral("-oPermitLocalCommand=no"),
+        QStringLiteral("-oControlMaster=no"), QStringLiteral("-oControlPath=none"),
+        QStringLiteral("-oRemoteCommand=none"), alias, QStringLiteral("vibelight-recover")
+    };
+    deadline->start(90000);
+    process->start(ssh, args, QIODevice::ReadOnly);
+    return {};
 }
 
 void ComputerModel::renameComputer(int computerIndex, QString name)

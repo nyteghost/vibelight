@@ -4,6 +4,7 @@
 #include "streaming/vibelight_logic.h"
 #include "streaming/video/framegenerationpolicy.h"
 #include "streaming/video/generatedslotcontroller.h"
+#include "streaming/video/framegenerationbudget.h"
 #include "settings/hostprofile.h"
 
 #include <cmath>
@@ -639,8 +640,34 @@ static void testGeneratedSlotController()
     CHECK(!c.startPair({1,100000,9},{2,116666,9},2,16666,true));
 }
 
+static void testFrameGenerationBudget()
+{
+    using namespace vibelight::framegen;
+    WorkBudget budget;budget.reset(7);
+    CHECK(!budget.estimate(100000).valid);
+    for(uint64_t i=1;i<=4;i++){
+        CHECK(budget.observe({WorkKind::Pair,7,100000+i,2000},101000));
+        CHECK(budget.observe({WorkKind::Phase,7,100000+i,1000},101000));
+    }
+    auto e=budget.estimate(101000);
+    CHECK(e.valid&&e.pairUs==2750&&e.phaseUs==1500);
+    CHECK(budget.allows(101000,16666,4,6000));
+    CHECK(!budget.allows(101000,16666,4,11000));
+    CHECK(!budget.allows(101000,16666,4,0));
+    CHECK(!budget.observe({WorkKind::Pair,6,101001,1},101001));
+    CHECK(!budget.observe({WorkKind::Pair,7,100004,1},101001));
+    CHECK(!budget.observe({WorkKind::Pair,7,101002,1},101001));
+    CHECK(budget.observe({WorkKind::Phase,7,102000,4000},102000));
+    CHECK(!budget.allows(102000,16666,4,1000));
+    CHECK(!budget.estimate(700000).valid);
+    budget.reset(8);
+    CHECK(!budget.observe({WorkKind::Pair,7,700001,100},700001));
+    CHECK(!budget.estimate(700001).valid);
+}
+
 int main()
 {
+    testFrameGenerationBudget();
     testGeneratedSlotController();
     testFrameGenerationPlan();
     testBottleneckConflictingMeasurements();

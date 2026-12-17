@@ -13,6 +13,7 @@
 #include <thread>
 #include <vector>
 #include "streaming/video/ffmpeg-renderers/d3d11framegenerationprocessor.h"
+#include "streaming/video/ffmpeg-renderers/d3d11framegputiming.h"
 using Microsoft::WRL::ComPtr;
 using Clock=std::chrono::steady_clock;
 static void check(HRESULT hr,const char* what){
@@ -98,6 +99,38 @@ static void run(ID3D11Device* d,ID3D11DeviceContext* ctx,FrameGenerationProcesso
         w,h,moving?"translated":"static",total.v.size(),rejected,pair.percentile(.5),pair.percentile(.95),
         phase.percentile(.5),phase.percentile(.95),total.percentile(.5),total.percentile(.95),cpu.percentile(.5));
 }
+static void testAsyncRing(ID3D11Device* d,ID3D11DeviceContext* ctx,FrameGenerationProcessor& processor){
+    using namespace vibelight::framegen;
+    FrameGpuTiming ring;check(ring.initialize(d,ctx),"async ring init");
+    constexpr UINT w=160,h=90;
+    std::vector<float> a(w*h,0.5f),uv(w*h/2,0.5f);
+    auto av=plane(d,w,h,DXGI_FORMAT_R32_FLOAT,a.data());
+    auto cv=plane(d,w/2,h/2,DXGI_FORMAT_R32G32_FLOAT,uv.data());
+    require(processor.beginPair(ctx,{av.Get(),cv.Get()},{av.Get(),cv.Get()},w,h),"async pair");
+    for(unsigned i=0;i<8;i++){
+        require(ring.begin(WorkKind::Phase,7,1000+i),"async begin");
+        require(!ring.begin(WorkKind::Phase,7,1000+i),"nested query accepted");
+        auto out=processor.render(ctx,0.5f);require(out.luma&&out.chroma,"async render");
+        require(ring.end(),"async end");
+    }
+    require(!ring.begin(WorkKind::Phase,7,2000)&&ring.saturated()==1,"full ring reused pending query");
+    // Only the harness flushes/sleeps. Production-facing ring.poll does not.
+    ctx->Flush();
+    const auto deadline=Clock::now()+std::chrono::seconds(20);
+    unsigned accepted=0;
+    auto collect=[&](const WorkSample& s){
+        require(s.generation==7&&s.kind==WorkKind::Phase&&s.durationUs>0,"async invalid sample");
+        ++accepted;
+    };
+    while(accepted+ring.rejected()<8&&!ring.failed()&&Clock::now()<deadline){
+        ring.poll(collect);std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    require(!ring.failed()&&accepted>0&&accepted+ring.rejected()==8,"async ring did not retire");
+    require(ring.begin(WorkKind::Pair,8,2001),"retired slot unavailable");
+    require(ring.end(),"final query end");
+    processor.invalidate();
+    std::printf("Nonblocking query ring: accepted=%u rejected=%llu; saturation and reuse passed\n",accepted,(unsigned long long)ring.rejected());
+}
 int main(int argc,char** argv){
     try{
         bool hardware=argc==2&&std::strcmp(argv[1],"--hardware")==0;
@@ -114,6 +147,7 @@ int main(int argc,char** argv){
         std::printf("Adapter: %ls\n",desc.Description);
         FrameGenerationProcessor processor;
         check(processor.initialize(d.Get(),&D3DCompile),"initialize");
+        testAsyncRing(d.Get(),ctx.Get(),processor);
         for(bool moving:{false,true}){
             run(d.Get(),ctx.Get(),processor,160,90,moving,hardware?15:5);
             run(d.Get(),ctx.Get(),processor,320,180,moving,hardware?15:5);

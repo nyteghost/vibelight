@@ -163,6 +163,7 @@ CenteredGridView {
         model.monitorsReady.connect(chooseMonitorDialog.monitorsReady)
         model.bottleneckProgress.connect(bottleneckDialog.bottleneckProgress)
         model.bottleneckCompleted.connect(bottleneckDialog.bottleneckCompleted)
+        model.recoveryCompleted.connect(hostRecoveryDialog.completed)
         model.twoFactorCheckCompleted.connect(twoFactorCheckComplete)
         return model
     }
@@ -366,6 +367,21 @@ CenteredGridView {
             ToolTip.text: qsTr("Choose a physical or virtual monitor for this host (D key)")
         }
 
+        Button {
+            objectName: "startVibebeamButton"
+            anchors.right: parent.right
+            anchors.rightMargin: 20
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 12
+            visible: !model.online && !model.statusUnknown && model.paired
+            focusPolicy: Qt.NoFocus
+            text: qsTr("Start host…")
+            font.pixelSize: 12
+            onClicked: hostRecoveryDialog.prepare(index, model.name)
+            ToolTip.visible: hovered
+            ToolTip.text: qsTr("Recover Vibebeam using a previously configured SSH connection")
+        }
+
         Loader {
             id: pcContextMenuLoader
             asynchronous: true
@@ -388,6 +404,12 @@ CenteredGridView {
                     text: qsTr("Wake PC")
                     onTriggered: computerModel.wakeComputer(index)
                     visible: !model.online && model.wakeable
+                }
+                NavigableMenuItem {
+                    text: qsTr("Start / Restart Vibebeam…")
+                    visible: model.paired && !model.statusUnknown
+                    enabled: !model.online || !model.busy
+                    onTriggered: hostRecoveryDialog.prepare(index, model.name)
                 }
                 NavigableMenuItem {
                     text: qsTr("Test Network")
@@ -507,6 +529,105 @@ CenteredGridView {
             deletePcDialog.pcIndex = index
             deletePcDialog.pcName = model.name
             deletePcDialog.open()
+        }
+    }
+
+    NavigableDialog {
+        id: hostRecoveryDialog
+        objectName: "hostRecoveryDialog"
+        title: qsTr("Start / Restart Vibebeam")
+        property string uuid: ""
+        property string hostName: ""
+        property bool running: false
+        property string recoveryMessage: ""
+        closePolicy: running ? Popup.NoAutoClose : Popup.CloseOnEscape
+
+        function prepare(index, name) {
+            if (running) return
+            uuid = computerModel.uuidAt(index)
+            if (!uuid) return
+            hostName = name
+            recoveryAliasField.text = computerModel.recoveryAlias(uuid)
+            recoveryMessage = ""
+            open()
+        }
+
+        function completed(completedUuid, message) {
+            if (completedUuid !== uuid) return
+            running = false
+            recoveryMessage = message
+        }
+
+        contentItem: ColumnLayout {
+            implicitWidth: Math.min(420, Math.max(200, pcGrid.width - 64))
+            spacing: 10
+            Label {
+                text: qsTr("Recover %1 over SSH. The host must be awake and reachable. Restarting can interrupt active streams.").arg(hostRecoveryDialog.hostName)
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            Label {
+                text: qsTr("First configure and trust a restricted OpenSSH Host alias on this computer and install the host recovery helper. Pairing alone does not authorize SSH.")
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            TextField {
+                id: recoveryAliasField
+                objectName: "recoveryAliasField"
+                placeholderText: qsTr("SSH Host alias (e.g. home-recovery)")
+                maximumLength: 128
+                enabled: !hostRecoveryDialog.running
+                Layout.fillWidth: true
+            }
+            BusyIndicator {
+                visible: hostRecoveryDialog.running
+                running: visible
+                Layout.alignment: Qt.AlignHCenter
+            }
+            Label {
+                visible: hostRecoveryDialog.recoveryMessage.length > 0
+                text: hostRecoveryDialog.recoveryMessage
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            Button {
+                objectName: "checkHostRecoveryButton"
+                text: qsTr("Check recovery connection")
+                enabled: !hostRecoveryDialog.running && recoveryAliasField.text.length > 0
+                Layout.fillWidth: true
+                onClicked: {
+                    hostRecoveryDialog.running = true
+                    hostRecoveryDialog.recoveryMessage = qsTr("Checking recovery connection…")
+                    var error = computerModel.checkRecoveryHost(hostRecoveryDialog.uuid, recoveryAliasField.text)
+                    if (error) {
+                        hostRecoveryDialog.running = false
+                        hostRecoveryDialog.recoveryMessage = error
+                    }
+                }
+            }
+            RowLayout {
+                Button {
+                    objectName: "confirmHostRecoveryButton"
+                    text: qsTr("Start / Restart")
+                    enabled: !hostRecoveryDialog.running && recoveryAliasField.text.length > 0
+                    onClicked: {
+                        hostRecoveryDialog.running = true
+                        hostRecoveryDialog.recoveryMessage = qsTr("Requesting recovery…")
+                        var error = computerModel.recoverHost(hostRecoveryDialog.uuid, recoveryAliasField.text)
+                        if (error) {
+                            hostRecoveryDialog.running = false
+                            hostRecoveryDialog.recoveryMessage = error
+                        }
+                    }
+                }
+                Button {
+                    text: qsTr("Close")
+                    enabled: !hostRecoveryDialog.running
+                    onClicked: hostRecoveryDialog.close()
+                }
+            }
         }
     }
 

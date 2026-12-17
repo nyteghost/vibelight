@@ -7,6 +7,7 @@
 #include <memory>
 
 class SpeedTester;
+class QProcess;
 
 class ComputerModel : public QAbstractListModel
 {
@@ -51,6 +52,11 @@ public:
 
     Q_INVOKABLE void wakeComputer(int computerIndex);
 
+    // Explicitly configured, independently authenticated SSH recovery.
+    Q_INVOKABLE QString recoveryAlias(const QString& uuid) const;
+    Q_INVOKABLE QString recoverHost(const QString& uuid, const QString& alias);
+    Q_INVOKABLE QString checkRecoveryHost(const QString& uuid, const QString& alias);
+
     Q_INVOKABLE void renameComputer(int computerIndex, QString name);
 
     Q_INVOKABLE QVariantMap get(int computerIndex) const;
@@ -81,6 +87,7 @@ public:
 signals:
     void calibrationHostsChanged();
     void pairingCompleted(QVariant error);
+    void recoveryCompleted(QString uuid, QString message);
     void connectionTestCompleted(int result, QString blockedPorts);
     void monitorsReady(int computerIndex, QStringList ids, QStringList names, QString current, QString error);
     void twoFactorCheckCompleted(int computerIndex, int status, QString error);
@@ -93,6 +100,8 @@ private slots:
     void handlePairingCompleted(NvComputer* computer, QString error);
 
 private:
+    QString runRecoveryCommand(const QString& uuid, const QString& alias, bool statusOnly);
+    QProcess* m_RecoveryProcess = nullptr;
     QVector<NvComputer*> m_Computers;
     QHash<QString, quint64> m_MonitorRequestGenerations;
     QHash<QString, quint64> m_TwoFactorRequestGenerations;

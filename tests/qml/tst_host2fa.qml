@@ -21,6 +21,39 @@ Item {
             stackView.clear(StackView.Immediate)
             wait(20)
         }
+        function test_offlineRecoveryRequiresExplicitConfirmation() {
+            var pc = stackView.currentItem
+            pc.computerModel.setProperty(0, "online", false)
+            var button = null
+            tryVerify(function() {
+                button = findChild(pc, "startVibebeamButton")
+                return button !== null && button.visible
+            })
+            button.clicked()
+            var dialog = findChild(pc, "hostRecoveryDialog")
+            tryCompare(dialog, "visible", true)
+            compare(pc.computerModel.recoveryCount, 0)
+            var field = findChild(pc, "recoveryAliasField")
+            var confirm = findChild(pc, "confirmHostRecoveryButton")
+            verify(!confirm.enabled)
+            field.text = "home-recovery"
+            verify(confirm.enabled)
+            var check = findChild(pc, "checkHostRecoveryButton")
+            check.clicked()
+            compare(pc.computerModel.recoveryCount, 0)
+            compare(pc.computerModel.recoveryCheckCount, 1)
+            verify(!confirm.enabled)
+            pc.computerModel.deliverRecovery("Status checked")
+            verify(confirm.enabled)
+            confirm.clicked()
+            compare(pc.computerModel.recoveryCount, 1)
+            compare(pc.computerModel.lastRecoveryAlias, "home-recovery")
+            verify(!confirm.enabled)
+            pc.computerModel.deliverRecovery("Recovery completed")
+            compare(dialog.running, false)
+            compare(dialog.recoveryMessage, "Recovery completed")
+            dialog.close()
+        }
         function test_codeNeededBeforeOpeningAppList() {
             var pc = stackView.currentItem
             pc.selectHost(0, "Home", false)

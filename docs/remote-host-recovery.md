@@ -6,46 +6,9 @@ Vibelight can request recovery of a paired but offline host using an explicitly 
 
 Confirm the installed host version and service layout before setup. The current Vibebeam repository's Linux machine-service implementation uses `vibepollo-session-controller.service` and `vibepollo.service`. The controller owns session admission and GPU teardown. Its installation documentation explicitly says not to start the machine host directly. Do not override its restart policy, force-kill the GPU process, or bypass cleanup. A controller restart may disconnect any active stream; even an offline client status does not prove nobody is streaming.
 
-The following is an administrator-reviewed example for **that machine-service layout only**, not an installer. Older user-service versions need a separately reviewed adapter. Do not use this example until the actual service names and safe restart procedure are verified. See the host repository's docs/linux/install.md.
+The companion [Vibebeam PR #34](https://github.com/nyteghost/vibebeam/pull/34) contains an opt-in host helper with fixed status and restart operations, a root-owned exclusive lock, unknown/transition-state refusal, and mocked safety tests. Use its [administrator-reviewed installation guide](https://github.com/nyteghost/vibebeam/blob/feat/restricted-host-recovery/docs/linux/vibelight-recovery.md) only after confirming the installed service layout and reviewing the draft. It is not automatically deployed. Older user-service layouts need a separate reviewed adapter.
 
-Use a dedicated unprivileged SSH account (example: `vibe-recovery`) with key-only authentication, limited to an administrator-approved client and private network (LAN/Tailscale). Do not enable Internet-facing SSH or grant broad sudo access. Use a dedicated key rather than your general-purpose desktop login key.
-
-Example root-owned executable at /usr/local/libexec/vibelight-recover:
-
-```sh
-#!/bin/sh
-set -eu
-case "${SSH_ORIGINAL_COMMAND:-}" in
-    vibelight-status)
-        # Exit 0 = active; 10 = inactive/failed; 11 = transition;
-        # other codes mean unknown/unavailable. This checks units, not video.
-        for unit in vibepollo-session-controller.service vibepollo.service; do
-            load=$(/usr/bin/timeout 4 /usr/bin/systemctl show -p LoadState --value "$unit") || exit 12
-            [ "$load" = loaded ] || exit 12
-            state=$(/usr/bin/timeout 4 /usr/bin/systemctl show -p ActiveState --value "$unit") || exit 12
-            case "$state" in
-                active) ;;
-                activating|deactivating|reloading|refreshing) exit 11 ;;
-                inactive|failed) exit 10 ;;
-                *) exit 12 ;;
-            esac
-        done
-        exit 0 ;;
-    vibelight-recover)
-        exec /usr/bin/sudo -n -- /usr/bin/systemctl restart vibepollo-session-controller.service ;;
-    *) exit 126 ;;
-esac
-```
-
-The file and parent directories must not be writable by the recovery user. Configure the recovery user's authorized_keys entry with the OpenSSH options `restrict,command="/usr/local/libexec/vibelight-recover"` preceding the dedicated public key. Restrict this account server-side as well; disable password authentication and prohibit interactive login, forwarding and other authentication methods that could bypass the forced command. Review effective sshd configuration before enabling it.
-
-If using sudo, use visudo to grant only the exact required systemctl operation, for example:
-
-```sudoers
-vibe-recovery ALL=(root) NOPASSWD: /usr/bin/systemctl restart vibepollo-session-controller.service
-```
-
-Never grant general systemctl or shell privileges. Test the restricted account and command from a trusted local machine, including rejection of other commands. This example uses conventional OpenSSH over a private network, not Tailscale SSH's separate authorization mechanism.
+Use conventional OpenSSH over a private network, not Tailscale SSH's separate authorization mechanism. The host-side forced command and narrow sudoers rule are required; pairing alone does not authorize remote recovery. Never grant generic systemctl or shell privileges.
 
 ## Client prerequisites
 

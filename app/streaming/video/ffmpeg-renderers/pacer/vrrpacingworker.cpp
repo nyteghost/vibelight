@@ -368,10 +368,11 @@ int VrrPacingWorker::run()
 
     const bool compositorPaced = m_CompositorCadence != VrrCompositorCadence::Disabled;
     uint64_t previousPresentEntryUs = 0;
+    vibelight::framegen::RealAnchor generatedPrior;
     QueuedFrame reservedFrame;
     bool reservedDiscontinuity = false;
     while (!isStopping()) {
-        consumeWindowStateNotifications();
+        if (consumeWindowStateNotifications() != 0) generatedPrior = {};
 
         const bool prepareBeforeAdmission = compositorPaced &&
             m_Presenter->canPrepareBeforeFrameAdmission();
@@ -616,6 +617,51 @@ int VrrPacingWorker::run()
             continue;
         }
 
+        // The worker alone owns the real-frame schedule. A compatible
+        // experimental backend may use spare time between accepted real
+        // playout targets, never an independently scheduled Present loop.
+        // All existing backends return factor zero.
+        const int generatedFactor = m_Presenter->generatedFrameFactor();
+        if (generatedFactor >= 2 && generatedFactor <= 4 && m_Config.fixedRefresh &&
+                !m_Config.allowTearing && !compositorPaced && !m_NativeScheduledPresentation &&
+                m_Config.streamRateHz >= 24 && m_Config.streamRateHz <= 60 &&
+                m_Config.displayRefreshHz == m_Config.streamRateHz * generatedFactor &&
+                !preparedAhead && !queueDiscontinuity && !externalRebaseApplied &&
+                !decision.rebased && !decision.phaseDiscontinuity && decision.usedRtpTimestamp &&
+                generatedPrior.valid && m_DeferredFrame &&
+                uint32_t(m_DeferredFrame.frameNumber()) == generatedPrior.id &&
+                !hasQueuedFrame() && !isStopping() && !presentationSuspended() &&
+                !m_PendingWindowStateFlags.load()) {
+            const uint64_t nowUs = LiGetMicroseconds();
+            const uint64_t guardUs = std::max<uint64_t>(decision.guardUs, 1000);
+            const auto slots = vibelight::framegen::schedulerWindow(
+                generatedPrior,
+                {uint32_t(frame.frameNumber()), decision.targetUs, true},
+                generatedFactor, decision.sourcePeriodUs, nowUs,
+                decision.renderStartUs, m_Presenter->generatedPreparationBudgetUs(), guardUs);
+            if (slots.count) {
+                IVrrFramePresenter::GeneratedWindowRequest request;
+                request.previous = m_DeferredFrame.frame();
+                request.next = frame.frame();
+                request.nextDecodeBoundary = frame.decodeBoundary();
+                request.realRenderDeadlineUs = decision.renderStartUs;
+                request.guardUs = guardUs;
+                request.slots = slots;
+                auto result = m_Presenter->submitGeneratedWindow(request, [this, &decision, guardUs]() {
+                    const uint64_t now = LiGetMicroseconds();
+                    return isStopping() || presentationSuspended() ||
+                        m_PendingWindowStateFlags.load() != 0 || hasQueuedFrame() ||
+                        now >= decision.renderStartUs || decision.renderStartUs - now < guardUs;
+                });
+                if (m_Telemetry) m_Telemetry->recordGeneratedWindow(
+                    slots.count, std::min(result.attempted, slots.count),
+                    std::min(result.accepted, std::min(result.attempted, slots.count)));
+            }
+        }
+        // An attempted window is single-use; only a newly accepted real
+        // presentation below establishes the next anchor.
+        generatedPrior = {};
+
         telemetry.renderWaitEntryUs = LiGetMicroseconds();
         VrrTargetWaitResult renderWait;
         if (compositorPaced) renderWait.finalNowUs = telemetry.renderWaitEntryUs;
@@ -773,7 +819,11 @@ int VrrPacingWorker::run()
                        preparation.prepared ? TraceDisposition::Interrupted :
                                               TraceDisposition::PreparationFailed);
             noteDrop();
-            deferFrame(std::move(frame), feedback.presented);
+            if (generatedFactor >= 2 && generatedFactor <= 4 && feedback.presented &&
+                !feedback.cancelled && decision.usedRtpTimestamp && !decision.rebased &&
+                !decision.phaseDiscontinuity && !externalRebaseApplied && !queueDiscontinuity)
+            generatedPrior = {uint32_t(frame.frameNumber()), decision.targetUs, true};
+        deferFrame(std::move(frame), feedback.presented);
             continue;
         }
 

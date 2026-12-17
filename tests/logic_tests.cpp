@@ -5,6 +5,7 @@
 #include "streaming/video/framegenerationpolicy.h"
 #include "streaming/video/generatedslotcontroller.h"
 #include "streaming/video/framegenerationbudget.h"
+#include "streaming/video/framegenerationscheduler.h"
 #include "settings/hostprofile.h"
 
 #include <cmath>
@@ -665,8 +666,29 @@ static void testFrameGenerationBudget()
     CHECK(!budget.estimate(700001).valid);
 }
 
+static void testGeneratedSchedulerWindow()
+{
+    using namespace vibelight::framegen;
+    RealAnchor a{41,100000,true},b{42,116666,true};
+    auto w=schedulerWindow(a,b,4,16666,101000,116000,1000,1000);
+    CHECK(w.count==3&&w.targets[0]==104166&&w.targets[2]==112499);
+    CHECK(w.phases[0]==0.25f&&w.phases[2]==0.75f);
+    w=schedulerWindow(a,b,4,16666,107500,114000,1000,2000);
+    CHECK(w.count==0); // early slots late, last overlaps real guard
+    w=schedulerWindow(a,b,4,16666,107500,116000,1000,1000);
+    CHECK(w.count==1&&w.targets[0]==112499);
+    CHECK(!schedulerWindow(a,b,2,16666,101000,108000,1000,1000).count);
+    CHECK(!schedulerWindow(a,b,2,16666,101000,116000,0,1000).count);
+    CHECK(!schedulerWindow(a,b,2,16666,101000,116000,1000,0).count);
+    b.id=43;CHECK(!schedulerWindow(a,b,4,16666,101000,116000,1000,1000).count);
+    b.id=42;b.valid=false;CHECK(!schedulerWindow(a,b,4,16666,101000,116000,1000,1000).count);
+    a={UINT32_MAX,100000,true};b={0,116666,true};
+    CHECK(schedulerWindow(a,b,2,16666,101000,116000,1000,1000).count==1);
+}
+
 int main()
 {
+    testGeneratedSchedulerWindow();
     testFrameGenerationBudget();
     testGeneratedSlotController();
     testFrameGenerationPlan();

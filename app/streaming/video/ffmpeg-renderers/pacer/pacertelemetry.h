@@ -24,6 +24,8 @@ struct PacerTelemetrySnapshot {
     uint64_t sequence = 0;
 
     uint64_t renderedFrames = 0;
+    // Independent synthetic opportunities/API acceptances, never decoded or displayed FPS.
+    uint64_t generatedSlots = 0, generatedAttempts = 0, generatedAccepted = 0;
     uint64_t pacerDroppedFrames = 0;
     uint64_t totalClientProcessingTimeUs = 0;
     uint64_t totalQueuePacingTimeUs = 0;
@@ -287,6 +289,15 @@ public:
         recordPresentedTimingLocked(clientProcessingTimeUs,
                                     renderingTimeUs);
         touchLocked();
+    }
+
+    void recordGeneratedWindow(unsigned slots, unsigned attempts, unsigned accepted)
+    {
+        QMutexLocker lock(&m_Lock);
+        m_Snapshot.generatedSlots += slots;
+        m_Snapshot.generatedAttempts += attempts;
+        m_Snapshot.generatedAccepted += accepted;
+        ++m_Snapshot.sequence;
     }
 
     void recordVrrDrop()

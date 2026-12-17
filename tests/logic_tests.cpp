@@ -2,6 +2,7 @@
 //   g++ -std=c++17 -Wall -Wextra -I app tests/logic_tests.cpp -o logic_tests && ./logic_tests
 
 #include "streaming/vibelight_logic.h"
+#include "streaming/video/framegenerationpolicy.h"
 #include "settings/hostprofile.h"
 
 #include <cmath>
@@ -554,8 +555,33 @@ static void testBottleneckConflictingMeasurements()
     CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 0);
 }
 
+static void testFrameGenerationPlan()
+{
+    using namespace vibelight::framegen;
+    CHECK(eligible(2,60,120,1280,720,false,false));
+    CHECK(eligible(3,40,120,1280,720,false,false));
+    CHECK(eligible(4,30,120,1280,720,false,false));
+    CHECK(!eligible(2,60,144,1280,720,false,false));
+    CHECK(!eligible(2,60,120,1920,1080,false,false));
+    CHECK(!eligible(2,60,120,1280,720,true,false));
+    CHECK(!eligible(2,60,120,1280,720,false,true));
+    Source a{41,100000,7}, b{42,116666,7};
+    auto p=plan(a,b,2,16666,116666,1000,false);
+    CHECK(p.count==1 && p.targetUs[0]==124999 && p.phase[0]==0.5f);
+    p=plan(a,b,4,16666,116666,1000,false);
+    CHECK(p.count==3 && p.targetUs[0]==120832 && p.targetUs[2]==129165);
+    p=plan(a,b,4,16666,124000,1000,false);
+    CHECK(p.count==1 && p.phase[0]==0.75f);
+    CHECK(!plan(a,b,2,16666,125000,1000,false).count);
+    CHECK(!plan(a,b,2,16666,116666,1000,true).count);
+    b.id=43;CHECK(!plan(a,b,2,16666,116666,1000,false).count);
+    b.id=42;b.epoch=8;CHECK(!plan(a,b,2,16666,116666,1000,false).count);
+    b.epoch=7;b.timeUs=140000;CHECK(!plan(a,b,2,16666,116666,1000,false).count);
+}
+
 int main()
 {
+    testFrameGenerationPlan();
     testBottleneckConflictingMeasurements();
     testHostProfileBounds();
     testKeys();

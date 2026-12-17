@@ -572,6 +572,13 @@ static void testExperimentalUpscalingPolicy()
 int main()
 {
     testExperimentalUpscalingPolicy();
+    CHECK(vibelight::neuralUpscalingEligible(1280, 720, 1920, 1080, 60));
+    CHECK(vibelight::neuralUpscalingEligible(1920, 1080, 3840, 2160, 60));
+    CHECK(!vibelight::neuralUpscalingEligible(1920, 1080, 3840, 2160, 120));
+    CHECK(!vibelight::neuralUpscalingEligible(2560, 1440, 3840, 2160, 60));
+    CHECK(!vibelight::neuralUpscalingEligible(1280, 720, 3840, 2160, 60));
+    CHECK(!vibelight::neuralUpscalingEligible(1920, 1080, 1920, 1080, 60));
+    CHECK(!vibelight::neuralUpscalingEligible(-1, 720, 1920, 1080, 60));
     testBottleneckConflictingMeasurements();
     testHostProfileBounds();
     testKeys();

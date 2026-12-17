@@ -194,6 +194,9 @@ private:
     // Stream state
     int m_MaxVideoFps = 0;
     int m_GpuUpscalingMode = 0;
+    const struct pl_hook* m_NeuralUpscaleHook = nullptr;
+    bool m_NeuralUpscaleFailed = false;
+    bool m_NeuralUpscaleLogged = false;
 
     // The libplacebo rendering state
     pl_log m_Log = nullptr;

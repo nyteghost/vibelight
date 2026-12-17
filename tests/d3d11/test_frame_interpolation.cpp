@@ -8,6 +8,7 @@
 #include <vector>
 #include "streaming/video/ffmpeg-renderers/d3d11frameinterpolation.h"
 #include "streaming/video/ffmpeg-renderers/d3d11framegenerationprocessor.h"
+#include "streaming/video/ffmpeg-renderers/d3d11framedecodersnapshot.h"
 using Microsoft::WRL::ComPtr;
 static void check(HRESULT hr,const char* msg) {
     if(FAILED(hr)){std::fprintf(stderr,"%s: %08lx\n",msg,(unsigned long)hr);throw std::runtime_error(msg);}
@@ -44,6 +45,82 @@ static std::vector<float> readback(ID3D11Device* d,ID3D11DeviceContext* ctx,ID3D
         for(UINT x=0;x<desc.Width*channels;x++)result[y*desc.Width*channels+x]=row[x];
     }
     ctx->Unmap(staging.Get(),0);return result;
+}
+static void testDecoderSnapshots(ID3D11Device* d,ID3D11DeviceContext* ctx,FrameGenerationProcessor& processor){
+    FrameDecoderSnapshot snapshots[2];
+    for(auto& snapshot:snapshots)check(snapshot.initialize(d,&D3DCompile),"snapshot initialization");
+    constexpr UINT w=32,h=32,pw=40,ph=36;
+    auto create=[&](UINT width,UINT height,DXGI_FORMAT fmt,UINT pitch,const unsigned char* data,
+                   const unsigned char* decoy,bool array,UINT slice){
+        D3D11_TEXTURE2D_DESC td{};td.Width=width;td.Height=height;td.MipLevels=1;td.ArraySize=array?2:1;
+        td.Format=fmt;td.SampleDesc.Count=1;td.Usage=D3D11_USAGE_IMMUTABLE;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA init[2]{};
+        init[0].pSysMem=array?decoy:data;init[0].SysMemPitch=pitch;init[1].pSysMem=data;init[1].SysMemPitch=pitch;
+        ComPtr<ID3D11Texture2D> tex;check(d->CreateTexture2D(&td,init,tex.GetAddressOf()),"snapshot source");
+        D3D11_SHADER_RESOURCE_VIEW_DESC vd{};vd.Format=fmt;
+        vd.ViewDimension=array?D3D11_SRV_DIMENSION_TEXTURE2DARRAY:D3D11_SRV_DIMENSION_TEXTURE2D;
+        if(array){vd.Texture2DArray.MipLevels=1;vd.Texture2DArray.FirstArraySlice=slice;vd.Texture2DArray.ArraySize=1;}
+        else vd.Texture2D.MipLevels=1;
+        ComPtr<ID3D11ShaderResourceView> view;check(d->CreateShaderResourceView(tex.Get(),&vd,view.GetAddressOf()),"snapshot source view");
+        return view;
+    };
+    auto pixels=[&](ID3D11ShaderResourceView* view,UINT channels){
+        require(view!=nullptr,"snapshot missing view");
+        ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
+        ComPtr<ID3D11Texture2D> t;check(r.As(&t),"snapshot texture");
+        return readback(d,ctx,t.Get(),channels);
+    };
+    std::vector<unsigned char> y(pw*ph,255),uv(pw*ph/2,255),decoy(pw*ph,0);
+    for(UINT row=0;row<h;row++)for(UINT x=0;x<w;x++)y[row*pw+x]=static_cast<unsigned char>(16+(x*7+row*11)%220);
+    for(UINT row=0;row<h/2;row++)for(UINT x=0;x<w;x++)uv[row*pw+x]=static_cast<unsigned char>(32+(x*3+row*13)%190);
+    for(int array=0;array<2;array++){
+        auto yv=create(pw,ph,DXGI_FORMAT_R8_UNORM,pw,y.data(),decoy.data(),array,array?1:0);
+        auto cv=create(pw/2,ph/2,DXGI_FORMAT_R8G8_UNORM,pw,uv.data(),decoy.data(),array,array?1:0);
+        if(array){
+            auto wrong=create(pw/2,ph/2,DXGI_FORMAT_R8G8_UNORM,pw,uv.data(),decoy.data(),true,0);
+            require(!snapshots[0].capture(ctx,yv.Get(),wrong.Get(),w,h).luma,"mismatched slice accepted");
+        }
+        require(!snapshots[0].capture(ctx,yv.Get(),cv.Get(),w+1,h).luma,"odd active width accepted");
+        require(!snapshots[0].capture(ctx,yv.Get(),cv.Get(),pw+2,h).luma,"oversized active width accepted");
+        auto a=snapshots[0].capture(ctx,yv.Get(),cv.Get(),w,h);
+        auto b=snapshots[1].capture(ctx,yv.Get(),cv.Get(),w,h);
+        require(a.luma&&a.chroma&&b.luma&&b.chroma&&a.luma!=b.luma,"snapshot allocation failed");
+        auto l=pixels(a.luma,1),c=pixels(a.chroma,2);
+        for(UINT row=0;row<h;row++)for(UINT x=0;x<w;x++)
+            require(std::abs(l[row*w+x]-y[row*pw+x]/255.0f)<0.00001f,"luma padding/slice mismatch");
+        for(UINT row=0;row<h/2;row++)for(UINT x=0;x<w;x++)
+            require(std::abs(c[row*w+x]-uv[row*pw+x]/255.0f)<0.00001f,"chroma padding/slice mismatch");
+        require(processor.beginPair(ctx,{a.luma,a.chroma},{b.luma,b.chroma},w,h),"snapshot pair rejected");
+        auto out=processor.render(ctx,0.5f);
+        auto lo=pixels(out.luma,1),co=pixels(out.chroma,2);
+        for(size_t i=0;i<l.size();i++)require(std::abs(lo[i]-l[i])<0.00001f,"snapshot interpolation luma");
+        for(size_t i=0;i<c.size();i++)require(std::abs(co[i]-c[i])<0.00001f,"snapshot interpolation chroma");
+        processor.invalidate();
+        require(snapshots[0].capture(ctx,yv.Get(),cv.Get(),w,h).luma==a.luma,"snapshot allocation not reused");
+        snapshots[0].invalidate();require(!snapshots[0].views().luma,"invalid snapshot visible");
+        std::printf("Padded %s UNORM decoder-view snapshot and interpolation passed\n",array?"array":"2D");
+    }
+    // WARP support for actual NV12 views varies. Explicitly report whether
+    // this resource is available; if available, it must pass pixel checks.
+    D3D11_TEXTURE2D_DESC td{};td.Width=pw;td.Height=ph;td.MipLevels=1;td.ArraySize=1;
+    td.Format=DXGI_FORMAT_NV12;td.SampleDesc.Count=1;td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> nv;
+    HRESULT hr=d->CreateTexture2D(&td,nullptr,nv.GetAddressOf());
+    if(FAILED(hr)){std::printf("Actual NV12 WARP texture unavailable: 0x%08lx (not validated)\n",(unsigned long)hr);return;}
+    D3D11_SHADER_RESOURCE_VIEW_DESC vd{};vd.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;vd.Texture2D.MipLevels=1;
+    ComPtr<ID3D11ShaderResourceView> ny,nuv;
+    vd.Format=DXGI_FORMAT_R8_UNORM;hr=d->CreateShaderResourceView(nv.Get(),&vd,ny.GetAddressOf());
+    if(SUCCEEDED(hr)){vd.Format=DXGI_FORMAT_R8G8_UNORM;hr=d->CreateShaderResourceView(nv.Get(),&vd,nuv.GetAddressOf());}
+    if(FAILED(hr)){std::printf("Actual NV12 WARP plane views unavailable: 0x%08lx (not validated)\n",(unsigned long)hr);return;}
+    std::vector<unsigned char> packed=y;packed.insert(packed.end(),uv.begin(),uv.end());
+    ctx->UpdateSubresource(nv.Get(),0,nullptr,packed.data(),pw,0);
+    auto result=snapshots[0].capture(ctx,ny.Get(),nuv.Get(),w,h);
+    auto l=pixels(result.luma,1),c=pixels(result.chroma,2);
+    for(UINT row=0;row<h;row++)for(UINT x=0;x<w;x++)
+        require(std::abs(l[row*w+x]-y[row*pw+x]/255.0f)<0.00001f,"NV12 luma mismatch");
+    for(UINT row=0;row<h/2;row++)for(UINT x=0;x<w;x++)
+        require(std::abs(c[row*w+x]-uv[row*pw+x]/255.0f)<0.00001f,"NV12 chroma mismatch");
+    std::puts("Actual synthetic NV12 WARP plane snapshot passed");
 }
 int main(){
     try{
@@ -134,6 +211,7 @@ int main(){
             ctx->ClearState();
             std::printf("Scenario %d motion, global scene flag, luma and chroma phase checks passed\n",scenario);
         }
+        testDecoderSnapshots(d.Get(),ctx.Get(),processor);
         puts("D3D11 standalone planar motion estimation and interpolation passed");
         return 0;
     }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}

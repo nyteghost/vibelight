@@ -33,7 +33,9 @@ int main()
                 IID_ID3D11ShaderReflection, reinterpret_cast<void**>(reflection.GetAddressOf())))) return 4;
         auto* buffer = reflection->GetConstantBufferByName("CSC_CONST_BUF");
         D3D11_SHADER_BUFFER_DESC b{};
-        if (FAILED(buffer->GetDesc(&b)) || b.Size != 96) return 5;
+        if (FAILED(buffer->GetDesc(&b)) || b.Size != 96) {
+            std::fprintf(stderr, "Unexpected constant buffer size: %u\n", b.Size); return 5;
+        }
         const struct { const char* name; UINT offset; } fields[] = {
             {"cscMatrix", 0}, {"offsets", 48}, {"chromaOffset", 64},
             {"chromaTexMax", 72}, {"activeLumaSize", 80}, {"cubicCoefficient", 88}
@@ -43,7 +45,8 @@ int main()
             if (FAILED(buffer->GetVariableByName(field.name)->GetDesc(&v)) || v.StartOffset != field.offset)
                 return 6;
         }
-        for (auto name : {"luminancePlane", "chrominancePlane"}) {
+        const char* resourceNames[] = {"luminancePlane", "chrominancePlane"};
+        for (const char* name : resourceNames) {
             D3D11_SHADER_INPUT_BIND_DESC desc{};
             if (FAILED(reflection->GetResourceBindingDescByName(name, &desc)) ||
                 desc.Dimension != (array ? D3D_SRV_DIMENSION_TEXTURE2DARRAY : D3D_SRV_DIMENSION_TEXTURE2D))

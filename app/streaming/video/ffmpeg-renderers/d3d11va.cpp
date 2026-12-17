@@ -3,6 +3,9 @@
 
 #include "d3d11va.h"
 #include "d3d11bindpolicy.h"
+#include "d3d11upscalingshader.h"
+#include "streaming/video/upscalingpolicy.h"
+#include <d3dcompiler.h>
 #include "d3d11fencewait.h"
 #include "dxutil.h"
 #include "path.h"
@@ -52,6 +55,11 @@ typedef struct _CSC_CONST_BUF
 
     // Max UV coordinates to avoid sampling alignment padding
     float chromaUVMax[2];
+
+    // Optional upscaler data; original shaders ignore this final register.
+    float activeLumaSize[2];
+    float cubicCoefficient;
+    float upscalePadding;
 } CSC_CONST_BUF, *PCSC_CONST_BUF;
 static_assert(sizeof(CSC_CONST_BUF) % 16 == 0, "Constant buffer sizes must be a multiple of 16");
 
@@ -287,6 +295,8 @@ D3D11VARenderer::~D3D11VARenderer()
     SDL_DestroyMutex(m_ContextLock);
 
     m_VideoVertexBuffer.Reset();
+    m_UpscalingShader.Reset();
+    m_UpscalingArrayShader.Reset();
     for (auto& shader : m_VideoPixelShaders) {
         shader.Reset();
     }
@@ -1262,7 +1272,29 @@ void D3D11VARenderer::bindColorConversion(bool frameChanged, AVFrame* frame)
     }
     else {
         // We'll need to use the generic 4:2:0 shader for this colorspace and color range combo
-        m_RenderDeviceContext->PSSetShader(m_VideoPixelShaders[PixelShaders::GENERIC_YUV_420].Get(), nullptr, 0);
+        ID3D11PixelShader* shader = m_VideoPixelShaders[PixelShaders::GENERIC_YUV_420].Get();
+        ID3D11PixelShader* enhancementShader = m_BindDecoderOutputTextures ?
+            m_UpscalingArrayShader.Get() : m_UpscalingShader.Get();
+        if (enhancementShader && m_TextureFormat == DXGI_FORMAT_NV12 &&
+            !(m_DecoderParams.videoFormat & VIDEO_FORMAT_MASK_10BIT)) {
+            SDL_Rect src = {0, 0, frame->width, frame->height};
+            SDL_Rect dst = {0, 0, m_DisplayWidth, m_DisplayHeight};
+            if (src.w > 0 && src.h > 0 && dst.w > 0 && dst.h > 0) {
+                StreamUtils::scaleSourceToDestinationSurface(&src, &dst);
+                const bool hdr = frame->color_trc == AVCOL_TRC_SMPTE2084 ||
+                                 frame->color_trc == AVCOL_TRC_ARIB_STD_B67;
+                if (vibelight::upscalingMode(m_DecoderParams.gpuUpscalingMode,
+                    src.w, src.h, dst.w, dst.h, hdr) != vibelight::UpscalingMode::Off)
+                    shader = enhancementShader;
+            }
+        }
+        const bool active = shader == enhancementShader && enhancementShader != nullptr;
+        if (active != m_UpscalingActive) {
+            m_UpscalingActive = active;
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "D3D11 experimental upscaling %s",
+                active ? "active" : "bypassed");
+        }
+        m_RenderDeviceContext->PSSetShader(shader, nullptr, 0);
     }
 
     // If nothing has changed since last frame, we're done
@@ -1302,6 +1334,10 @@ void D3D11VARenderer::bindColorConversion(bool frameChanged, AVFrame* frame)
                                   ((float)(frame->width - 1) / textureWidth) : 1.0f;
     constBuf.chromaUVMax[1] = frame->height != textureHeight ?
                                   ((float)(frame->height - 1) / textureHeight) : 1.0f;
+
+    constBuf.activeLumaSize[0] = float(frame->width);
+    constBuf.activeLumaSize[1] = float(frame->height);
+    constBuf.cubicCoefficient = m_DecoderParams.gpuUpscalingMode == 2 ? -0.75f : -0.5f;
 
     D3D11_SUBRESOURCE_DATA constData = {};
     constData.pSysMem = &constBuf;
@@ -4014,6 +4050,40 @@ bool D3D11VARenderer::setupRenderingResources()
                          hr);
             return false;
         }
+    }
+
+    // Optional shader compilation is outside the frame path. Load only the
+    // OS-provided compiler; failure leaves the original shaders usable.
+    if (!m_DecoderParams.testOnly && m_DecoderParams.gpuUpscalingMode >= 1 &&
+        m_DecoderParams.gpuUpscalingMode <= 2 &&
+        !(m_DecoderParams.videoFormat & (VIDEO_FORMAT_MASK_10BIT | VIDEO_FORMAT_MASK_YUV444)) &&
+        !isPyroWave()) {
+        HMODULE compiler = LoadLibraryExW(L"d3dcompiler_47.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (compiler) {
+            const auto compile = reinterpret_cast<decltype(&D3DCompile)>(
+                GetProcAddress(compiler, "D3DCompile"));
+            if (compile) {
+                const auto buildShader = [&](const D3D_SHADER_MACRO* defines,
+                                              ComPtr<ID3D11PixelShader>& shader) {
+                    ComPtr<ID3DBlob> bytecode;
+                    const HRESULT compiled = compile(kD3D11UpscalingShader, sizeof(kD3D11UpscalingShader) - 1,
+                        "VibelightUpscaler", defines, nullptr, "main", "ps_5_0",
+                        D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, bytecode.GetAddressOf(), nullptr);
+                    if (SUCCEEDED(compiled) && bytecode) {
+                        if (FAILED(m_RenderDevice->CreatePixelShader(bytecode->GetBufferPointer(),
+                                bytecode->GetBufferSize(), nullptr, shader.GetAddressOf())))
+                            shader.Reset();
+                    }
+                };
+                const D3D_SHADER_MACRO arrayDefines[] = {{"UPSCALE_ARRAY_VIEW", "1"}, {nullptr, nullptr}};
+                buildShader(nullptr, m_UpscalingShader);
+                buildShader(arrayDefines, m_UpscalingArrayShader);
+            }
+            FreeLibrary(compiler);
+        }
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Experimental D3D11 upscaler: %s",
+            m_UpscalingShader && m_UpscalingArrayShader ? "both shader variants ready" :
+            m_UpscalingShader || m_UpscalingArrayShader ? "partial shader support; baseline fallback retained" : "unavailable; standard scaling retained");
     }
 
     // We use a common sampler for all pixel shaders

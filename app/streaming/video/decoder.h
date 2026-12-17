@@ -124,6 +124,7 @@ typedef struct _DECODER_PARAMETERS {
     // legacy 60 Hz fallback when this path is requested.
     int vrrDisplayRefreshHz;
     bool testOnly;
+    int gpuUpscalingMode = 0;
 } DECODER_PARAMETERS, *PDECODER_PARAMETERS;
 
 #define WINDOW_STATE_CHANGE_SIZE 0x01

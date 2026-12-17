@@ -350,7 +350,7 @@ bool Session::chooseDecoder(StreamingPreferences::VideoDecoderSelection vds,
                             bool smoothVrrFrameTiming,
                             bool gamescopeMailbox, int vrrLatencyMode, bool gamescopeRepaint,
                             VrrTimingOptions vrrTimingOptions, bool ultraLowLatencyVrr,
-                            bool vrrDisplay)
+                            bool vrrDisplay, int gpuUpscalingMode)
 {
     DECODER_PARAMETERS params = {};
 
@@ -381,6 +381,7 @@ bool Session::chooseDecoder(StreamingPreferences::VideoDecoderSelection vds,
     params.testOnly = testOnly;
     params.vds = vds;
     params.renderer = renderer;
+    params.gpuUpscalingMode = testOnly ? 0 : gpuUpscalingMode;
 
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                 "V-sync %s",
@@ -4130,7 +4131,8 @@ void Session::exec()
                                m_PresentationSettings.gamescopeRepaint,
                                m_PresentationSettings.vrrTimingOptions,
                                m_PresentationSettings.preferNativePresenter && m_PresentationSettings.ultraLowLatencyVrr,
-                               m_PresentationSettings.vrrDisplay)) {
+                               m_PresentationSettings.vrrDisplay,
+                               m_Preferences->gpuUpscalingMode)) {
                 SDL_UnlockMutex(m_DecoderLock);
                 SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                              "Failed to recreate decoder after reset");

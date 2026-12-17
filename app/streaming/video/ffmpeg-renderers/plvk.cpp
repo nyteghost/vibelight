@@ -6,6 +6,13 @@
 #include "streaming/session.h"
 #include "streaming/streamutils.h"
 #include "streaming/video/vrrrenderpolicy.h"
+#include "streaming/video/upscalingpolicy.h"
+#include <libplacebo/filters.h>
+#include <libplacebo/shaders/custom.h>
+#include <QFile>
+#include <QFileInfo>
+#include <QDir>
+#include <QtGlobal>
 
 #include <Limelight.h>
 
@@ -356,6 +363,7 @@ PlVkRenderer::~PlVkRenderer()
         }
 #endif
         pl_renderer_destroy(&m_Renderer);
+        if (m_NeuralUpscaleHook) pl_mpv_user_shader_destroy(&m_NeuralUpscaleHook);
         pl_swapchain_destroy(&m_Swapchain);
 #ifdef Q_OS_DARWIN
         m_MetalTextureFactory.reset();
@@ -760,6 +768,7 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
 {
     m_Window = params->window;
     m_MaxVideoFps = params->frameRate;
+    m_GpuUpscalingMode = params->testOnly ? 0 : params->gpuUpscalingMode;
 
     unsigned int instanceExtensionCount = 0;
     if (!SDL_Vulkan_GetInstanceExtensions(params->window, &instanceExtensionCount, nullptr)) {
@@ -905,6 +914,36 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
     }
 #endif
     m_Renderer = pl_renderer_create(m_Log, m_Vulkan->gpu);
+
+    // Explicit developer opt-in: load only a trusted local shader, once per
+    // renderer. No bundled model, automatic download, or host-supplied path.
+    // Restrict the experiment to the conventional Quality/Sharp opt-in.
+    if (!params->testOnly && m_Renderer && (m_GpuUpscalingMode == 1 || m_GpuUpscalingMode == 2)) {
+        const QString path = qEnvironmentVariable("VIBELIGHT_NEURAL_UPSCALE_SHADER");
+        if (!path.isEmpty()) {
+            const QFileInfo info(path);
+            const QString canonical = QDir::fromNativeSeparators(info.canonicalFilePath());
+            constexpr qint64 maxShaderBytes = 512 * 1024;
+            const QString suffix = info.suffix().toLower();
+            if (info.isAbsolute() && info.isFile() && !info.isSymLink() &&
+                !canonical.isEmpty() && !canonical.startsWith("//") &&
+                (suffix == "glsl" || suffix == "hook") &&
+                info.size() > 0 && info.size() <= maxShaderBytes) {
+                QFile shader(canonical);
+                if (shader.open(QIODevice::ReadOnly)) {
+                    const QByteArray source = shader.read(maxShaderBytes + 1);
+                    if (!source.isEmpty() && source.size() <= maxShaderBytes &&
+                        shader.atEnd() && !source.contains('\0')) {
+                        m_NeuralUpscaleHook = pl_mpv_user_shader_parse(m_Vulkan->gpu,
+                            source.constData(), size_t(source.size()));
+                    }
+                }
+            }
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Experimental neural shader: %s",
+                m_NeuralUpscaleHook ? "loaded; eligible main-renderer SDR sessions only" :
+                "rejected or unavailable; conventional scaling retained");
+        }
+    }
 #ifdef HAS_WAYLAND
     const bool desktopWayland = isWaylandPresentation(SDL_GetCurrentVideoDriver());
     const bool vrrFeedback = m_VrrRequested && m_VrrFallbackReason == VrrFallbackReason::NoFallback;
@@ -2999,7 +3038,71 @@ bool PlVkRenderer::renderMappedImage(pl_renderer renderer, const pl_frame& sourc
 
     targetFrame.num_overlays = int(overlays.size());
     targetFrame.overlays = overlays.data();
-    return pl_render_image(renderer, &source, &targetFrame, &params);
+    // No GPU copy, renderer switch, or change to HDR handling.
+    const auto enhancement = vibelight::upscalingMode(m_GpuUpscalingMode, src.w, src.h, dst.w, dst.h,
+        pl_color_space_is_hdr(&source.color) || pl_color_space_is_hdr(&targetFrame.color));
+    if (enhancement == vibelight::UpscalingMode::Off) {
+        if (renderer == m_Renderer) m_NeuralBudget.interrupt();
+        return pl_render_image(renderer, &source, &targetFrame, &params);
+    }
+    auto enhanced = params;
+    enhanced.upscaler = enhancement == vibelight::UpscalingMode::Sharp
+        ? &pl_filter_ewa_lanczossharp : &pl_filter_ewa_lanczos;
+    // Hook state may be mutable; do not share it with the offscreen worker's
+    // second renderer. Limit the first experiment to at most 1080p input,
+    // 60 FPS and 2x enlargement. No additional frame buffering.
+    if (m_NeuralUpscaleHook && !m_NeuralUpscaleFailed && renderer == m_Renderer &&
+        vibelight::neuralUpscalingEligible(src.w, src.h, dst.w, dst.h, m_MaxVideoFps) &&
+        enhanced.num_hooks == 0) {
+        const struct pl_hook* hooks[] = {m_NeuralUpscaleHook};
+        auto neural = enhanced;
+        neural.hooks = hooks;
+        neural.num_hooks = 1;
+        if (!m_NeuralUpscaleLogged) {
+            m_NeuralUpscaleLogged = true;
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Experimental neural shader submitted; execution and performance require validation");
+        }
+        // The pass callback exposes recent per-pass GPU timing samples, not
+        // a synchronized duration for this particular frame. Keep it separate
+        // from CPU-side submission wall time, and never wait for the GPU here.
+        struct PassCost {
+            uint64_t ns = 0;
+            unsigned passes = 0, timed = 0;
+        } cost;
+        if (!neural.info_callback) {
+            neural.info_priv = &cost;
+            neural.info_callback = [](void* priv, const struct pl_render_info* info) {
+                auto& c = *static_cast<PassCost*>(priv);
+                ++c.passes;
+                if (!info || !info->pass || info->pass->num_samples <= 0 ||
+                    !info->pass->last || info->pass->last > 1000000000ULL ||
+                    c.ns > 1000000000ULL) return;
+                ++c.timed;
+                c.ns += info->pass->last;
+            };
+        }
+        const uint64_t startUs = LiGetMicroseconds();
+        if (pl_render_image(renderer, &source, &targetFrame, &neural)) {
+            const uint64_t endUs = LiGetMicroseconds();
+            const bool complete = cost.passes > 0 && cost.passes == cost.timed;
+            const auto reason = m_NeuralBudget.observe(m_MaxVideoFps,
+                endUs >= startUs ? endUs - startUs : 0, cost.ns / 1000, complete);
+            if (reason != vibelight::NeuralUpscalingBudget::Reason::None) {
+                m_NeuralUpscaleFailed = true;
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Neural upscaler disabled for renderer: sustained %s budget exceeded; conventional scaling on next frame",
+                    reason == vibelight::NeuralUpscalingBudget::Reason::Submission ?
+                        "render submission" : "recent GPU pass estimate");
+            }
+            return true;
+        }
+        m_NeuralUpscaleFailed = true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Experimental neural render failed; disabling hook for this renderer");
+        // A failed GPU cannot safely be retried; normal device recovery owns it.
+        if (pl_gpu_is_failed(m_Vulkan->gpu)) return false;
+    }
+    if (renderer == m_Renderer) m_NeuralBudget.interrupt();
+    return pl_render_image(renderer, &source, &targetFrame, &enhanced);
 }
 
 void PlVkRenderer::renderFrame(AVFrame *frame)

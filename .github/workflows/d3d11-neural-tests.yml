@@ -4,6 +4,7 @@ on:
     paths:
       - 'app/streaming/video/ffmpeg-renderers/tinylumamodel.h'
       - 'app/streaming/video/ffmpeg-renderers/d3d11tinyneuralsr.h'
+      - 'app/streaming/video/ffmpeg-renderers/d3d11tinylumavideo.h'
       - 'tests/d3d11/test_tiny_neural.cpp'
       - 'scripts/train_tiny_luma_model.js'
       - '.github/workflows/d3d11-neural-tests.yml'
@@ -11,6 +12,7 @@ on:
     paths:
       - 'app/streaming/video/ffmpeg-renderers/tinylumamodel.h'
       - 'app/streaming/video/ffmpeg-renderers/d3d11tinyneuralsr.h'
+      - 'app/streaming/video/ffmpeg-renderers/d3d11tinylumavideo.h'
       - 'tests/d3d11/test_tiny_neural.cpp'
       - 'scripts/train_tiny_luma_model.js'
       - '.github/workflows/d3d11-neural-tests.yml'

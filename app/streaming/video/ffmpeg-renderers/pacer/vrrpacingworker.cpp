@@ -634,19 +634,19 @@ int VrrPacingWorker::run()
                 !m_PendingWindowStateFlags.load()) {
             const uint64_t nowUs = LiGetMicroseconds();
             const uint64_t guardUs = std::max<uint64_t>(decision.guardUs, 1000);
-            const auto slots = vibelight::framegen::schedulerWindow(
+            const auto generatedWindow = vibelight::framegen::schedulerWindow(
                 generatedPrior,
                 {uint32_t(frame.frameNumber()), decision.targetUs, true},
                 generatedFactor, decision.sourcePeriodUs, nowUs,
                 decision.renderStartUs, m_Presenter->generatedPreparationBudgetUs(), guardUs);
-            if (slots.count) {
+            if (generatedWindow.count) {
                 IVrrFramePresenter::GeneratedWindowRequest request;
                 request.previous = m_DeferredFrame.frame();
                 request.next = frame.frame();
                 request.nextDecodeBoundary = frame.decodeBoundary();
                 request.realRenderDeadlineUs = decision.renderStartUs;
                 request.guardUs = guardUs;
-                request.slots = slots;
+                request.generatedWindow = generatedWindow;
                 auto result = m_Presenter->submitGeneratedWindow(request, [this, &decision, guardUs]() {
                     const uint64_t now = LiGetMicroseconds();
                     return isStopping() || presentationSuspended() ||
@@ -654,8 +654,8 @@ int VrrPacingWorker::run()
                         now >= decision.renderStartUs || decision.renderStartUs - now < guardUs;
                 });
                 if (m_Telemetry) m_Telemetry->recordGeneratedWindow(
-                    slots.count, std::min(result.attempted, slots.count),
-                    std::min(result.accepted, std::min(result.attempted, slots.count)));
+                    generatedWindow.count, std::min(result.attempted, generatedWindow.count),
+                    std::min(result.accepted, std::min(result.attempted, generatedWindow.count)));
             }
         }
         // An attempted window is single-use; only a newly accepted real

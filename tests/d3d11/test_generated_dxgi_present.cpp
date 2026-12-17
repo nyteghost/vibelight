@@ -55,7 +55,7 @@ int main(){
             return 0;
         }
         check(hr,"composition swapchain");
-        Presenter presenter;check(presenter.initialize(d.Get(),&D3DCompile),"native presenter");
+        Presenter presenter;check(presenter.initialize(d.Get(),ctx.Get(),&D3DCompile),"native presenter");
         FrameGenerationPipeline pipeline;
         check(pipeline.initialize(d.Get(),ctx.Get(),&D3DCompile,true),"pipeline");
         require(pipeline.configure({32,32,24,48,2,false,false,7,5000}),"configure");
@@ -82,19 +82,41 @@ int main(){
         a.source={3,now,7};b.source={4,now+41666,7};
         uint64_t t=now+41666,real=now+83332;
         require(pipeline.beginPair(a,b,t,real,1000,false,false),"native pair");
+        // Sentinel normal-renderer state must survive generated drawing,
+        // early wake, rejection and successful native submission.
+        D3D11_VIEWPORT sentinel{3,5,20,21,0,1};
+        auto bindSentinel=[&](){
+            ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+            ctx->RSSetViewports(1,&sentinel);
+            ID3D11ShaderResourceView* srv=l.Get();
+            ctx->PSSetShaderResources(0,1,&srv);
+        };
+        auto checkSentinel=[&](){
+            D3D11_PRIMITIVE_TOPOLOGY topology{};ctx->IAGetPrimitiveTopology(&topology);
+            require(topology==D3D11_PRIMITIVE_TOPOLOGY_LINELIST,"IA state not restored");
+            UINT n=1;D3D11_VIEWPORT actual{};ctx->RSGetViewports(&n,&actual);
+            require(n==1&&actual.TopLeftX==3&&actual.TopLeftY==5&&actual.Width==20&&actual.Height==21,"viewport not restored");
+            ComPtr<ID3D11ShaderResourceView> srv;ctx->PSGetShaderResources(0,1,srv.GetAddressOf());
+            require(srv.Get()==l.Get(),"normal pixel resource not restored");
+        };
+        bindSentinel();
         unsigned calls=0;
         auto due=[&](){return Presenter::Deadline{t,real,1000,++calls==2};};
         auto feedback=presenter.tick(pipeline,ctx.Get(),chain.Get(),32,32,true,true,1000,due);
         if(feedback.status==S::Wake){t=feedback.wakeUs;calls=0;
             feedback=presenter.tick(pipeline,ctx.Get(),chain.Get(),32,32,true,true,1000,due);}
+        checkSentinel();
         require(feedback.status==S::Rejected&&pipeline.counters().accepted==0,"real-frame preemption failed");
         puts("Native adapter pre-Present real-frame cancellation passed");
         a.source=b.source;b.source={5,now+83332,7};t=b.source.timeUs;real=t+41666;
         require(pipeline.beginPair(a,b,t,real,1000,false,false),"second native pair");
+        bindSentinel();
         auto ready=[&](){return Presenter::Deadline{t,real,1000,false};};
         feedback=presenter.tick(pipeline,ctx.Get(),chain.Get(),32,32,true,true,1000,ready);
         if(feedback.status==S::Wake){t=feedback.wakeUs;
             feedback=presenter.tick(pipeline,ctx.Get(),chain.Get(),32,32,true,true,1000,ready);}
+        checkSentinel();
+        puts("Generated submission restored normal IA, viewport and pixel SRV state");
         require(feedback.token!=0,"no native submission ticket");
         if(feedback.status==S::Accepted){
             require(pipeline.counters().accepted==1,"native accepted counter");

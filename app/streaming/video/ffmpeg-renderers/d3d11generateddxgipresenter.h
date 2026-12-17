@@ -3,6 +3,7 @@
 #include <dxgi1_2.h>
 #include "d3d11framegenerationpipeline.h"
 #include "d3d11generatedvideodraw.h"
+#include "d3d11generatedcontextstate.h"
 
 // Isolated DXGI submission adapter. Owner serializes swapchain access,
 // ensures a dedicated/restored render context, and provides monotonic
@@ -19,7 +20,8 @@ public:
     enum class Status { Idle, Wake, Rejected, Accepted, Busy, NonDisplay, Error };
     struct Feedback {Status status=Status::Idle;uint64_t wakeUs=0,token=0;HRESULT hr=S_OK;};
 
-    HRESULT initialize(ID3D11Device* d,decltype(&D3DCompile) compile){
+    HRESULT initialize(ID3D11Device* d,ID3D11DeviceContext* ctx,decltype(&D3DCompile) compile){
+        HRESULT hr=m_state.initialize(d,ctx);if(FAILED(hr))return hr;
         return m_draw.initialize(d,compile);
     }
     static Status classify(HRESULT hr){
@@ -32,7 +34,7 @@ public:
     Feedback tick(Pipeline& pipeline,ID3D11DeviceContext* ctx,IDXGISwapChain1* chain,
                   UINT w,UINT h,bool limited,bool bt709CenteredSdr,
                   uint64_t slackUs,DeadlineProvider&& deadline){
-        if(!ctx||!chain||!bt709CenteredSdr)return {Status::Rejected};
+        if(!ctx||!chain||!bt709CenteredSdr||!m_state.matches(ctx))return {Status::Rejected};
         DXGI_SWAP_CHAIN_DESC1 desc{};
         HRESULT hr=chain->GetDesc1(&desc);
         if(FAILED(hr))return {Status::Error,0,0,hr};
@@ -45,6 +47,8 @@ public:
         if(!before.nowUs||!before.realDeadlineUs||!before.guardUs||before.realDue){
             pipeline.cancelPair();return {Status::Rejected};
         }
+        GeneratedContextState::Scope isolated(m_state);
+        if(!isolated)return {Status::Rejected};
         auto p=pipeline.prepare(before.nowUs,slackUs,before.realDeadlineUs,before.guardUs,false);
         if(!p.ticket.token)return {p.wakeUs?Status::Wake:Status::Idle,p.wakeUs};
         auto token=p.ticket.token;
@@ -78,4 +82,5 @@ public:
     }
 private:
     GeneratedVideoDraw m_draw;
+    GeneratedContextState m_state;
 };

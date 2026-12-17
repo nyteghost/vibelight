@@ -428,7 +428,7 @@ public:
         uint64_t nextDecodeBoundary=0;
         uint64_t realRenderDeadlineUs=0;
         uint64_t guardUs=0;
-        vibelight::framegen::SchedulerWindow slots{};
+        vibelight::framegen::SchedulerWindow generatedWindow{};
     };
     struct GeneratedWindowResult {
         unsigned accepted=0; // native API acceptance only; not displayed

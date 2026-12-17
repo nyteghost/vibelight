@@ -291,13 +291,13 @@ public:
         touchLocked();
     }
 
-    void recordGeneratedWindow(unsigned slots, unsigned attempts, unsigned accepted)
+    void recordGeneratedWindow(unsigned offered, unsigned attempts, unsigned accepted)
     {
         QMutexLocker lock(&m_Lock);
-        m_Snapshot.generatedSlots += slots;
+        m_Snapshot.generatedSlots += offered;
         m_Snapshot.generatedAttempts += attempts;
         m_Snapshot.generatedAccepted += accepted;
-        ++m_Snapshot.sequence;
+        touchLocked();
     }
 
     void recordVrrDrop()

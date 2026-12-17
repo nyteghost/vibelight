@@ -24,15 +24,15 @@ public:
         if(m_context||!device||!ctx||ctx->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return E_INVALIDARG;
         Ptr<ID3D11Device> owner;ctx->GetDevice(owner.GetAddressOf());
         if(owner.Get()!=device)return E_INVALIDARG;
-        std::array<Slot,8> slots{};
-        for(auto& s:slots){
+        std::array<Slot,8> newQueries{};
+        for(auto& s:newQueries){
             D3D11_QUERY_DESC q{};q.Query=D3D11_QUERY_TIMESTAMP_DISJOINT;
             HRESULT hr=device->CreateQuery(&q,s.disjoint.GetAddressOf());if(FAILED(hr))return hr;
             q.Query=D3D11_QUERY_TIMESTAMP;
             hr=device->CreateQuery(&q,s.first.GetAddressOf());if(FAILED(hr))return hr;
             hr=device->CreateQuery(&q,s.last.GetAddressOf());if(FAILED(hr))return hr;
         }
-        m_slots=std::move(slots);m_context=ctx;return S_OK;
+        m_slots=std::move(newQueries);m_context=ctx;return S_OK;
     }
     bool begin(Kind kind,uint64_t generation,uint64_t submittedUs){
         if(!m_context||m_active>=0||m_failed||!generation||!submittedUs)return false;

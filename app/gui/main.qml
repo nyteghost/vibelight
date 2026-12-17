@@ -109,6 +109,56 @@ ApplicationWindow {
         }
     }
 
+    NavigableDialog {
+        id: remotePlayDialog
+        objectName: "remotePlayDialog"
+        title: qsTr("PS5 Remote Play (external client)")
+        property string launchMessage: ""
+        width: Math.min(480, window.width - 24)
+        standardButtons: Dialog.Close
+        onOpened: {
+            remotePlayPath.text = SystemProperties.remotePlayClientPath()
+            launchMessage = ""
+            remotePlayPath.forceActiveFocus()
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Launch an installed chiaki-ng client to pair with and stream from your PlayStation. Video, controller input, account sign-in and console pairing remain in chiaki-ng, not Vibelight.")
+            }
+            TextField {
+                id: remotePlayPath
+                objectName: "remotePlayExecutablePath"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Full local path to chiaki-ng")
+                selectByMouse: true
+            }
+            Button {
+                objectName: "launchRemotePlayButton"
+                text: qsTr("Launch chiaki-ng")
+                enabled: remotePlayPath.text.trim().length > 0
+                onClicked: {
+                    var error = SystemProperties.launchRemotePlayClient(remotePlayPath.text)
+                    remotePlayDialog.launchMessage = error || qsTr("External client launched. Finish pairing or select your console there.")
+                }
+            }
+            Button {
+                text: qsTr("Official chiaki-ng downloads")
+                visible: SystemProperties.hasBrowser
+                onClicked: Qt.openUrlExternally("https://github.com/chiaki-ng/chiaki-ng/releases")
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                visible: remotePlayDialog.launchMessage.length > 0
+                text: remotePlayDialog.launchMessage
+            }
+        }
+    }
+
     StackView {
         id: stackView
         anchors.fill: parent
@@ -330,6 +380,18 @@ ApplicationWindow {
                 Keys.onDownPressed: {
                     stackView.currentItem.forceActiveFocus(Qt.TabFocus)
                 }
+            }
+
+            NavigableToolButton {
+                id: remotePlayButton
+                objectName: "remotePlayButton"
+                visible: stackView.currentItem instanceof PcView && SystemProperties.hasDesktopEnvironment
+                text: qsTr("PS5")
+                display: AbstractButton.TextOnly
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Open external PlayStation Remote Play client")
+                onClicked: remotePlayDialog.open()
+                Keys.onDownPressed: stackView.currentItem.forceActiveFocus(Qt.TabFocus)
             }
 
             NavigableToolButton {

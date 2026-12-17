@@ -17,6 +17,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QProcess>
 #include <QSysInfo>
 #include <QUrl>
 #include <QUrlQuery>
@@ -611,6 +612,41 @@ bool SystemProperties::openDownloadFolder()
 {
     const QString folder = downloadFolder();
     return QDir().mkpath(folder) && QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+}
+
+QString SystemProperties::remotePlayClientPath() const
+{
+    return QSettings().value(QStringLiteral("vibelight/remotePlayClientPath")).toString();
+}
+
+QString SystemProperties::launchRemotePlayClient(const QString& executable)
+{
+    // This is an explicit local-user action, not a host-supplied application.
+    // No automatic search, downloads, shell command, or arbitrary arguments.
+    const QFileInfo selected(executable.trimmed());
+    if (!selected.isAbsolute() || !selected.isFile() || !selected.isExecutable())
+        return tr("Select the full path to an installed chiaki-ng executable.");
+    const QString program = selected.canonicalFilePath();
+    const QFileInfo actual(program);
+    if (program.isEmpty() || !actual.isFile() || !actual.isExecutable())
+        return tr("The selected executable is unavailable.");
+    const QString name = actual.fileName().toLower();
+#ifdef Q_OS_WIN
+    if (name != QStringLiteral("chiaki.exe") && name != QStringLiteral("chiaki-ng.exe"))
+        return tr("Select chiaki.exe or chiaki-ng.exe from your trusted installation.");
+    if (program.startsWith(QStringLiteral("//")) || program.startsWith(QStringLiteral("\\\\")))
+        return tr("Use a local installation, not a network executable.");
+#elif defined(Q_OS_LINUX)
+    if (name != QStringLiteral("chiaki") && name != QStringLiteral("chiaki-ng") &&
+        !(name.startsWith(QStringLiteral("chiaki")) && name.endsWith(QStringLiteral(".appimage"))))
+        return tr("Select an installed chiaki-ng binary or trusted chiaki AppImage.");
+#else
+    return tr("The external Remote Play launcher is currently supported on Windows and Linux.");
+#endif
+    if (!QProcess::startDetached(program, QStringList{}, actual.absolutePath()))
+        return tr("Could not launch the external Remote Play client.");
+    QSettings().setValue(QStringLiteral("vibelight/remotePlayClientPath"), program);
+    return {};
 }
 
 QString SystemProperties::problemReportUrl()

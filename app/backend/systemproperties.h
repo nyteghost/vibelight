@@ -85,6 +85,8 @@ public:
     Q_INVOKABLE QString downloadFolder();
     Q_INVOKABLE bool setDownloadFolder(const QString& folder);
     Q_INVOKABLE bool openDownloadFolder();
+    Q_INVOKABLE QString remotePlayClientPath() const;
+    Q_INVOKABLE QString launchRemotePlayClient(const QString& executable);
     Q_INVOKABLE bool idleDisconnectEnabled();
     Q_INVOKABLE void setIdleDisconnectEnabled(bool enabled);
     Q_INVOKABLE void setClipboardAutoSync(bool enabled);

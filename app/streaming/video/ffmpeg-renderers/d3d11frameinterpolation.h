@@ -10,6 +10,8 @@ RWTexture2D<float> outputLuma : register(u1);
 Texture2D<float2> previousChroma : register(t3);
 Texture2D<float2> nextChroma : register(t4);
 RWTexture2D<float2> outputChroma : register(u2);
+Texture2D<float> sceneIn : register(t5);
+RWTexture2D<float> sceneOut : register(u3);
 cbuffer Config : register(b0) {
     uint width;
     uint height;
@@ -36,10 +38,13 @@ float searchCost(int2 origin,int2 delta,bool reverse) {
 }
 float3 findMotion(int2 origin,bool reverse) {
     float best=searchCost(origin,int2(0,0),reverse);
+    // Exact static match is the minimum possible ranked cost.
+    if(best==0.0)return float3(0,0,0);
     float bestRank=best;
     int2 move=int2(0,0);
     [loop] for(int dy=-4;dy<=4;dy++){
         [loop] for(int dx=-4;dx<=4;dx++){
+            if(dx==0&&dy==0)continue;
             float err=searchCost(origin,int2(dx,dy),reverse);
             float rank=err+0.0001*float(abs(dx)+abs(dy));
             if(rank<bestRank) {
@@ -61,6 +66,31 @@ void estimate(uint3 id:SV_DispatchThreadID) {
                   all(abs(forward.xy+backward.xy)<=float2(1,1));
     motionOut[id.xy]=float4(forward.xy,reliable?1.0:0.0,max(forward.z,backward.z));
 }
+// One bounded 64-thread group reduces the entire motion field. No CPU
+// readback is required for the interpolation shaders to consume this flag.
+groupshared uint unreliable[64];
+groupshared uint highResidual[64];
+[numthreads(64,1,1)]
+void classifyScene(uint tid:SV_GroupIndex) {
+    uint bw=(width+7)/8,bh=(height+7)/8,total=bw*bh;
+    uint bad=0,high=0;
+    for(uint k=tid;k<total;k+=64){
+        float4 m=motionIn.Load(int3(k%bw,k/bw,0));
+        bad+=(m.z<0.5)?1:0;
+        high+=(m.w>=0.12)?1:0;
+    }
+    unreliable[tid]=bad;highResidual[tid]=high;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll] for(uint step=32;step>0;step>>=1){
+        if(tid<step){
+            unreliable[tid]+=unreliable[tid+step];
+            highResidual[tid]+=highResidual[tid+step];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if(tid==0)sceneOut[uint2(0,0)]=(unreliable[0]*4>=total*3 &&
+                                    highResidual[0]*5>=total*3)?1.0:0.0;
+}
 // Explicit fractional interpolation makes the reference independent of the
 // hardware sampler's subtexel quantization. Coordinates are texel centers
 // expressed as integer indices, not normalized UVs.
@@ -80,7 +110,7 @@ void interpolate(uint3 id:SV_DispatchThreadID) {
     float t=saturate(phase);
     // Never blend across an unreliable block. Endpoint fallback may be
     // discontinuous, but avoids inventing a confident motion vector.
-    if(motion.z<0.5) {
+    if(sceneIn.Load(int3(0,0,0))>0.5 || motion.z<0.5) {
         outputLuma[id.xy]=t<0.5?samplePrev(int2(id.xy)):sampleNext(int2(id.xy));
         return;
     }
@@ -107,7 +137,7 @@ void interpolateChroma(uint3 id:SV_DispatchThreadID) {
     // chroma sample covers a 2x2 luma region. Motion is in luma pixels.
     float4 motion=motionIn.Load(int3(id.xy/4,0));
     float t=saturate(phase);
-    if(motion.z<0.5) {
+    if(sceneIn.Load(int3(0,0,0))>0.5 || motion.z<0.5) {
         outputChroma[id.xy]=chromaAt(int2(id.xy),t>=0.5);
         return;
     }

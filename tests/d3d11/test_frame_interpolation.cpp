@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <vector>
 #include "streaming/video/ffmpeg-renderers/d3d11frameinterpolation.h"
+#include "streaming/video/ffmpeg-renderers/d3d11framegenerationprocessor.h"
 using Microsoft::WRL::ComPtr;
 static void check(HRESULT hr,const char* msg) {
     if(FAILED(hr)){std::fprintf(stderr,"%s: %08lx\n",msg,(unsigned long)hr);throw std::runtime_error(msg);}
@@ -49,72 +50,58 @@ int main(){
         ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> ctx;
         D3D_FEATURE_LEVEL level=D3D_FEATURE_LEVEL_11_0;
         check(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,&level,1,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,ctx.GetAddressOf()),"WARP");
-        ComPtr<ID3D11ComputeShader> shaders[3];
-        const char* names[]={"estimate","interpolate","interpolateChroma"};
-        for(int i=0;i<3;i++){
-            ComPtr<ID3DBlob> code,errors;
-            HRESULT hr=D3DCompile(kFrameInterpolationCompute,sizeof(kFrameInterpolationCompute)-1,"framegen",nullptr,nullptr,names[i],"cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code.GetAddressOf(),errors.GetAddressOf());
-            if(FAILED(hr)&&errors)std::fwrite(errors->GetBufferPointer(),1,errors->GetBufferSize(),stderr);
-            check(hr,"shader compile");
-            check(d->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,shaders[i].GetAddressOf()),"shader creation");
-        }
-        D3D11_BUFFER_DESC cbDesc{};cbDesc.ByteWidth=16;cbDesc.Usage=D3D11_USAGE_DEFAULT;cbDesc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
-        ComPtr<ID3D11Buffer> cb;check(d->CreateBuffer(&cbDesc,nullptr,cb.GetAddressOf()),"constant buffer");
-        D3D11_SAMPLER_DESC sd{};sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;
-        sd.MaxAnisotropy=1;sd.ComparisonFunc=D3D11_COMPARISON_ALWAYS;sd.MaxLOD=D3D11_FLOAT32_MAX;
-        ComPtr<ID3D11SamplerState> sampler;check(d->CreateSamplerState(&sd,sampler.GetAddressOf()),"sampler");
-        auto field=makeSurface(d.Get(),W/8,H/8,DXGI_FORMAT_R32G32B32A32_FLOAT);
-        auto output=makeSurface(d.Get(),W,H,DXGI_FORMAT_R32_FLOAT);
-        auto chromaOutput=makeSurface(d.Get(),W/2,H/2,DXGI_FORMAT_R32G32_FLOAT);
-        for(int scenario=0;scenario<3;scenario++){
+        FrameGenerationProcessor processor;
+        check(processor.initialize(d.Get(), &D3DCompile),"processor initialization");
+        auto pixels=[&](ID3D11ShaderResourceView* view,UINT channels){
+            require(view!=nullptr,"missing processor SRV");
+            ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
+            ComPtr<ID3D11Texture2D> tex;check(resource.As(&tex),"output texture");
+            return readback(d.Get(),ctx.Get(),tex.Get(),channels);
+        };
+        for(int scenario=0;scenario<4;scenario++){
             std::vector<float> a(W*H),b(W*H);
             UINT seed=17;
-            for(auto& v:a){seed=1664525u*seed+1013904223u;v=scenario==2?0.0f:float(seed>>16)/65535.0f;}
-            for(UINT y=0;y<H;y++)for(UINT x=0;x<W;x++)b[y*W+x]=scenario==2?1.0f:a[y*W+(scenario==1?(x>=2?x-2:0):x)];
+            for(auto& v:a){seed=1664525u*seed+1013904223u;v=scenario>=2?0.0f:float(seed>>16)/65535.0f;}
+            for(UINT y=0;y<H;y++)for(UINT x=0;x<W;x++)b[y*W+x]=scenario==3?((x>=8&&x<16&&y>=8&&y<16)?0.0f:1.0f):scenario==2?1.0f:a[y*W+(scenario==1?(x>=2?x-2:0):x)];
             auto prev=makeSurface(d.Get(),W,H,DXGI_FORMAT_R32_FLOAT,a.data());
             auto next=makeSurface(d.Get(),W,H,DXGI_FORMAT_R32_FLOAT,b.data());
             std::vector<float> ca(W*H/2),cbPixels(W*H/2);
             for(UINT y=0;y<H/2;y++)for(UINT x=0;x<W/2;x++){
                 size_t k=(y*(W/2)+x)*2;
-                ca[k]=scenario==2?0.2f:float((x*11+y*3)%19)/18;
-                ca[k+1]=scenario==2?0.8f:float((x*5+y*7)%17)/16;
+                ca[k]=scenario>=2?0.2f:float((x*11+y*3)%19)/18;
+                ca[k+1]=scenario>=2?0.8f:float((x*5+y*7)%17)/16;
             }
             for(UINT y=0;y<H/2;y++)for(UINT x=0;x<W/2;x++)for(UINT c=0;c<2;c++){
                 UINT from=scenario==1?(x?x-1:0):x;
-                cbPixels[(y*(W/2)+x)*2+c]=scenario==2?(c?0.1f:0.9f):ca[(y*(W/2)+from)*2+c];
+                cbPixels[(y*(W/2)+x)*2+c]=scenario>=2?(c?0.1f:0.9f):ca[(y*(W/2)+from)*2+c];
             }
             auto chromaA=makeSurface(d.Get(),W/2,H/2,DXGI_FORMAT_R32G32_FLOAT,ca.data());
             auto chromaB=makeSurface(d.Get(),W/2,H/2,DXGI_FORMAT_R32G32_FLOAT,cbPixels.data());
-            struct Config{UINT w,h;float t,pad;} config{W,H,0.5f,0};
-            ctx->UpdateSubresource(cb.Get(),0,nullptr,&config,0,0);
-            ctx->CSSetConstantBuffers(0,1,cb.GetAddressOf());
-            ID3D11ShaderResourceView* input[]={prev.srv.Get(),next.srv.Get(),nullptr,chromaA.srv.Get(),chromaB.srv.Get()};
-            ctx->CSSetShaderResources(0,5,input);
-            ctx->CSSetShader(shaders[0].Get(),nullptr,0);
-            ctx->CSSetUnorderedAccessViews(0,1,field.uav.GetAddressOf(),nullptr);
-            ctx->Dispatch(1,1,1);
-            ID3D11UnorderedAccessView* nullUav=nullptr;
-            ctx->CSSetUnorderedAccessViews(0,1,&nullUav,nullptr);
-            auto motion=readback(d.Get(),ctx.Get(),field.tex.Get(),4);
+            FrameGenerationProcessor::Input aViews{prev.srv.Get(),chromaA.srv.Get()};
+            FrameGenerationProcessor::Input bViews{next.srv.Get(),chromaB.srv.Get()};
+            require(!processor.beginPair(ctx.Get(),aViews,bViews,W+1,H),"invalid dimensions accepted");
+            require(!processor.render(ctx.Get(),0.5f).luma,"stale pair remained valid");
+            require(processor.beginPair(ctx.Get(),aViews,bViews,W,H),"begin pair failed");
+            auto motion=pixels(processor.motionView(),4);
+            auto scene=pixels(processor.sceneView(),1);
             size_t m=(1*(W/8)+1)*4;
+            require(scene[0]==(scenario>=2?1.0f:0.0f),"wrong global scene decision");
             if(scenario==2)require(motion[m+2]==0.0f,"cut block incorrectly trusted");
             else require(std::abs(motion[m]-(scenario==1?2.0f:0.0f))<0.01f &&
                          std::abs(motion[m+1])<0.01f && motion[m+2]==1.0f,"wrong central motion");
-            input[2]=field.srv.Get();ctx->CSSetShaderResources(0,5,input);
-            ctx->CSSetShader(shaders[1].Get(),nullptr,0);ctx->CSSetSamplers(0,1,sampler.GetAddressOf());
-            ctx->CSSetUnorderedAccessViews(1,1,output.uav.GetAddressOf(),nullptr);
+            require(!processor.render(ctx.Get(),-0.5f).luma,"invalid phase accepted");
+            ID3D11ShaderResourceView* reused=nullptr;
             // Check all phases of 2x, 3x and 4x, including endpoint fallback.
             const float phases[]={0.25f,1.0f/3,0.5f,2.0f/3,0.75f};
             for(float t:phases){
-                config.t=t;ctx->UpdateSubresource(cb.Get(),0,nullptr,&config,0,0);
-                ctx->CSSetShader(shaders[1].Get(),nullptr,0);
-                ctx->CSSetUnorderedAccessViews(1,1,output.uav.GetAddressOf(),nullptr);
-                ctx->Dispatch(W/8,H/8,1);
-                ctx->CSSetUnorderedAccessViews(1,1,&nullUav,nullptr);
-                auto actual=readback(d.Get(),ctx.Get(),output.tex.Get(),1);
+                auto generated=processor.render(ctx.Get(),t);
+                require(generated.luma&&generated.chroma,"interpolation dispatch failed");
+                if(reused)require(reused==generated.luma,"output not reused");
+                reused=generated.luma;
+                auto actual=pixels(generated.luma,1);
                 for(UINT y=8;y<16;y++)for(UINT x=8;x<16;x++){
                     float want;
-                    if(scenario==2)want=t<0.5f?0.0f:1.0f;
+                    if(scenario>=2)want=t<0.5f?a[y*W+x]:b[y*W+x];
                     else if(scenario==0)want=a[y*W+x];
                     else {
                         float px=float(x)-2*t;UINT lo=UINT(std::floor(px));
@@ -125,15 +112,11 @@ int main(){
                         throw std::runtime_error("interpolation pixel mismatch");
                     }
                 }
-                ctx->CSSetShader(shaders[2].Get(),nullptr,0);
-                ctx->CSSetUnorderedAccessViews(2,1,chromaOutput.uav.GetAddressOf(),nullptr);
-                ctx->Dispatch((W/2+7)/8,(H/2+7)/8,1);
-                ctx->CSSetUnorderedAccessViews(2,1,&nullUav,nullptr);
-                auto actualC=readback(d.Get(),ctx.Get(),chromaOutput.tex.Get(),2);
+                auto actualC=pixels(generated.chroma,2);
                 for(UINT y=4;y<8;y++)for(UINT x=4;x<8;x++)for(UINT c=0;c<2;c++){
                     size_t index=(y*(W/2)+x)*2+c;
                     float want;
-                    if(scenario==2)want=t<0.5f?ca[index]:cbPixels[index];
+                    if(scenario>=2)want=t<0.5f?ca[index]:cbPixels[index];
                     else if(scenario==0)want=ca[index];
                     else {
                         float px=float(x)-t;UINT lo=UINT(std::floor(px));
@@ -146,8 +129,10 @@ int main(){
                     }
                 }
             }
+            processor.invalidate();
+            require(!processor.render(ctx.Get(),0.5f).luma,"invalidated pair rendered");
             ctx->ClearState();
-            std::printf("Scenario %d motion, luma and chroma phase checks passed\n",scenario);
+            std::printf("Scenario %d motion, global scene flag, luma and chroma phase checks passed\n",scenario);
         }
         puts("D3D11 standalone planar motion estimation and interpolation passed");
         return 0;

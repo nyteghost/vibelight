@@ -3,6 +3,7 @@
 
 #include "streaming/vibelight_logic.h"
 #include "streaming/video/framegenerationpolicy.h"
+#include "streaming/video/generatedslotcontroller.h"
 #include "settings/hostprofile.h"
 
 #include <cmath>
@@ -579,8 +580,68 @@ static void testFrameGenerationPlan()
     b.epoch=7;b.timeUs=140000;CHECK(!plan(a,b,2,16666,116666,1000,false).count);
 }
 
+static void testGeneratedSlotController()
+{
+    using namespace vibelight::framegen;
+    using Controller=GeneratedSlotController;
+    Controller c;
+    Source a{41,100000,7},b{42,116666,7};
+    CHECK(c.startPair(a,b,4,16666,false));
+    CHECK(c.counters().planned==3);
+    CHECK(!c.startPair(a,b,4,16666,false));
+    auto d=c.take(116666,1000,500,133332,1500,false);
+    CHECK(!d.ticket.token && d.wakeUs==119332);
+    d=c.take(119332,1000,500,133332,1500,false);
+    CHECK(d.ticket.token && d.ticket.targetUs==120832 && d.ticket.phase==0.25f);
+    auto token=d.ticket.token;
+    CHECK(!c.take(119400,1000,500,133332,1500,false).ticket.token);
+    CHECK(c.authorize(token,120800,133332,1500,false));
+    CHECK(c.finish(token,Controller::Result::Accepted));
+    CHECK(!c.finish(token,Controller::Result::Accepted));
+    d=c.take(124500,1000,500,133332,1500,false);
+    CHECK(!d.ticket.token && d.wakeUs==127665); // midpoint late
+    d=c.take(127665,1000,500,133332,1500,false);
+    CHECK(d.ticket.token && d.ticket.phase==0.75f);
+    CHECK(!c.authorize(d.ticket.token,128000,133332,1500,true));
+    CHECK(!c.finish(d.ticket.token,Controller::Result::Accepted));
+    CHECK(c.counters().accepted==1 && c.counters().late==1 &&
+          c.counters().realPriority==1 && c.counters().issued==2);
+    a=b;b={43,133332,7};
+    CHECK(c.startPair(a,b,2,16666,false));
+    CHECK(!c.take(133332,0,500,149998,1500,false).ticket.token);
+    CHECK(c.counters().unsafeBudget==1);
+    a=b;b={44,149998,7};
+    CHECK(c.startPair(a,b,2,16666,false));
+    d=c.take(156831,1000,500,166664,1500,false);
+    CHECK(d.ticket.token);
+    CHECK(c.authorize(d.ticket.token,157000,166664,1500,false));
+    CHECK(c.finish(d.ticket.token,Controller::Result::Failed));
+    a=b;b={45,166664,7};
+    CHECK(c.startPair(a,b,2,16666,false));
+    CHECK(!c.take(166664,1000,500,170000,1500,false).ticket.token);
+    CHECK(c.counters().realPriority==2);
+    a=b;b={46,183330,7};
+    CHECK(c.startPair(a,b,4,16666,false));
+    c.resetEpoch();
+    CHECK(c.counters().cancelled==3);
+    CHECK(!c.take(184000,1000,500,199996,1500,false).ticket.token);
+    CHECK(c.startPair(a,b,2,16666,false));
+    d=c.take(190163,1000,500,199996,1500,false);
+    CHECK(d.ticket.token);
+    CHECK(!c.authorize(d.ticket.token,191664,199996,1500,false));
+    CHECK(c.counters().late==2);
+    CHECK(c.counters().failed==1);
+    const auto& stats=c.counters();
+    CHECK(stats.planned==stats.accepted+stats.failed+stats.late+
+          stats.realPriority+stats.unsafeBudget+stats.cancelled);
+    CHECK(!c.startPair({46,183330,7},{48,199996,7},2,16666,false));
+    CHECK(!c.startPair({48,199996,7},{49,216662,8},2,16666,false));
+    CHECK(!c.startPair({1,100000,9},{2,116666,9},2,16666,true));
+}
+
 int main()
 {
+    testGeneratedSlotController();
     testFrameGenerationPlan();
     testBottleneckConflictingMeasurements();
     testHostProfileBounds();

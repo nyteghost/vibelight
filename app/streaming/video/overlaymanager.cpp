@@ -161,17 +161,15 @@ SDL_Surface* composeTimingGraph(TTF_Font* font, SDL_Surface* text, const TimingG
         const auto yAt = [&](double v) {
             return int(std::lround(bottom - (std::clamp(v, minimum, maximum) - minimum) / (maximum - minimum) * (bottom - top)));
         };
-        size_t valid = 0;
-        double latest = 0, peak = 0;
-        for (size_t i = first; i < points.size(); ++i) {
-            uint64_t interval;
-            if (!timingGraphInterval(points, i, lanes[lane], interval)) continue;
-            latest = double(interval); peak = std::max(peak, latest); ++valid;
-        }
-        if (!valid) std::snprintf(caption, sizeof(caption), "%s: unavailable", names[lane]);
-        else if (lanes[lane] == TimingGraphLane::Display)
-            std::snprintf(caption, sizeof(caption), "%s: %.2f ms, %zu matched, peak %.2f", names[lane], latest / 1000.0, valid, peak / 1000.0);
-        else std::snprintf(caption, sizeof(caption), "%s: %.2f ms, peak %.2f", names[lane], latest / 1000.0, peak / 1000.0);
+        const auto summary = frameTimeSummary(points, lanes[lane]);
+        if (!summary.count) std::snprintf(caption, sizeof(caption), "%s: unavailable", names[lane]);
+        else if (summary.count < 20)
+            std::snprintf(caption, sizeof(caption), "%s: %.2f ms (%zu samples)", names[lane],
+                          summary.latestUs / 1000.0, summary.count);
+        else
+            std::snprintf(caption, sizeof(caption), "%s: p50 %.2f / p95 %.2f / p99 %.2f ms (%zu)",
+                          names[lane], summary.p50Us / 1000.0, summary.p95Us / 1000.0,
+                          summary.p99Us / 1000.0, summary.count);
         label(caption, left, S(Layout::titleTop(lane)), colors[lane]);
         for (int tick = 0; tick <= 2; ++tick) {
             const double v = minimum + (maximum - minimum) * tick / 2;

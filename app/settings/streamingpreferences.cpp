@@ -266,6 +266,8 @@ void StreamingPreferences::reload()
     swapFaceButtons = settings.value(SER_SWAPFACEBUTTONS, false).toBool();
     keepAwake = settings.value(SER_KEEPAWAKE, true).toBool();
     enableHdr = settings.value(SER_HDR, false).toBool();
+    gpuUpscalingMode = settings.value("vibelight/gpuUpscalingMode", 0).toInt();
+    if (gpuUpscalingMode < 0 || gpuUpscalingMode > 2) gpuUpscalingMode = 0;
     captureSysKeysMode = static_cast<CaptureSysKeysMode>(settings.value(SER_CAPTURESYSKEYS,
                                                          static_cast<int>(CaptureSysKeysMode::CSK_OFF)).toInt());
     steamControllerDriver = settings.value(SER_STEAMCONTROLLERDRIVER, true).toBool();
@@ -558,6 +560,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_SHOWFRAMETIMEGRAPH, showFrametimeGraph);
     settings.setValue(SER_AUDIOCFG, static_cast<int>(audioConfig));
     settings.setValue(SER_HDR, enableHdr);
+    settings.setValue("vibelight/gpuUpscalingMode", gpuUpscalingMode >= 0 && gpuUpscalingMode <= 2 ? gpuUpscalingMode : 0);
     settings.setValue(SER_YUV444, enableYUV444);
     settings.setValue(SER_VIDEOCFG, static_cast<int>(videoCodecConfig));
     settings.remove("pyrowavecompression");

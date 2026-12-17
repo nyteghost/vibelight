@@ -763,6 +763,7 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
 {
     m_Window = params->window;
     m_MaxVideoFps = params->frameRate;
+    m_GpuUpscalingMode = params->testOnly ? 0 : params->gpuUpscalingMode;
 
     unsigned int instanceExtensionCount = 0;
     if (!SDL_Vulkan_GetInstanceExtensions(params->window, &instanceExtensionCount, nullptr)) {
@@ -3002,10 +3003,8 @@ bool PlVkRenderer::renderMappedImage(pl_renderer renderer, const pl_frame& sourc
 
     targetFrame.num_overlays = int(overlays.size());
     targetFrame.overlays = overlays.data();
-    // Developer opt-in only; baseline path stays byte-for-byte identical.
-    // Do not add a GPU copy, force a renderer switch, or change HDR handling.
-    static const int mode = qEnvironmentVariableIntValue("VIBELIGHT_EXPERIMENTAL_UPSCALER");
-    const auto enhancement = vibelight::upscalingMode(mode, src.w, src.h, dst.w, dst.h,
+    // No GPU copy, renderer switch, or change to HDR handling.
+    const auto enhancement = vibelight::upscalingMode(m_GpuUpscalingMode, src.w, src.h, dst.w, dst.h,
         pl_color_space_is_hdr(&source.color) || pl_color_space_is_hdr(&targetFrame.color));
     if (enhancement == vibelight::UpscalingMode::Off)
         return pl_render_image(renderer, &source, &targetFrame, &params);

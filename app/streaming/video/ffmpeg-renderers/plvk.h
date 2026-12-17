@@ -193,6 +193,7 @@ private:
 
     // Stream state
     int m_MaxVideoFps = 0;
+    int m_GpuUpscalingMode = 0;
 
     // The libplacebo rendering state
     pl_log m_Log = nullptr;

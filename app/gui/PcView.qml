@@ -539,7 +539,7 @@ CenteredGridView {
         property string uuid: ""
         property string hostName: ""
         property bool running: false
-        property string result: ""
+        property string recoveryMessage: ""
         closePolicy: running ? Popup.NoAutoClose : Popup.CloseOnEscape
 
         function prepare(index, name) {
@@ -548,14 +548,14 @@ CenteredGridView {
             if (!uuid) return
             hostName = name
             recoveryAliasField.text = computerModel.recoveryAlias(uuid)
-            result = ""
+            recoveryMessage = ""
             open()
         }
 
         function completed(completedUuid, message) {
             if (completedUuid !== uuid) return
             running = false
-            result = message
+            recoveryMessage = message
         }
 
         contentItem: ColumnLayout {
@@ -586,8 +586,8 @@ CenteredGridView {
                 Layout.alignment: Qt.AlignHCenter
             }
             Label {
-                visible: hostRecoveryDialog.result.length > 0
-                text: hostRecoveryDialog.result
+                visible: hostRecoveryDialog.recoveryMessage.length > 0
+                text: hostRecoveryDialog.recoveryMessage
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
@@ -599,11 +599,11 @@ CenteredGridView {
                     enabled: !hostRecoveryDialog.running && recoveryAliasField.text.length > 0
                     onClicked: {
                         hostRecoveryDialog.running = true
-                        hostRecoveryDialog.result = qsTr("Requesting recovery…")
+                        hostRecoveryDialog.recoveryMessage = qsTr("Requesting recovery…")
                         var error = computerModel.recoverHost(hostRecoveryDialog.uuid, recoveryAliasField.text)
                         if (error) {
                             hostRecoveryDialog.running = false
-                            hostRecoveryDialog.result = error
+                            hostRecoveryDialog.recoveryMessage = error
                         }
                     }
                 }

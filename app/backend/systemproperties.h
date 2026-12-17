@@ -5,6 +5,8 @@
 
 #include "SDL_compat.h"
 
+class QUdpSocket;
+
 class SystemProperties : public QObject
 {
     Q_OBJECT
@@ -85,6 +87,10 @@ public:
     Q_INVOKABLE QString downloadFolder();
     Q_INVOKABLE bool setDownloadFolder(const QString& folder);
     Q_INVOKABLE bool openDownloadFolder();
+    Q_INVOKABLE QString remotePlayClientPath() const;
+    Q_INVOKABLE QString launchRemotePlayClient(const QString& executable);
+    Q_INVOKABLE QString checkPs5Address(const QString& address);
+    Q_INVOKABLE void cancelPs5Check();
     Q_INVOKABLE bool idleDisconnectEnabled();
     Q_INVOKABLE void setIdleDisconnectEnabled(bool enabled);
     Q_INVOKABLE void setClipboardAutoSync(bool enabled);
@@ -97,6 +103,7 @@ public:
     Q_INVOKABLE void refreshDisplays();
 
 signals:
+    void ps5CheckCompleted(QString message);
     void unmappedGamepadsChanged();
     void hasHardwareAccelerationChanged();
     void rendererAlwaysFullScreenChanged();
@@ -107,6 +114,7 @@ private slots:
     void updateDecoderProperties(bool hasHardwareAcceleration, bool rendererAlwaysFullScreen, QSize maximumResolution, bool supportsHdr);
 
 private:
+    QUdpSocket* m_Ps5CheckSocket = nullptr;
     QThread* systemPropertyQueryThread = nullptr;
     SDL_Window* testWindow = nullptr;
 

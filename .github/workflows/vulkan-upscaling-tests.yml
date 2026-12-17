@@ -3,11 +3,13 @@ on:
   push:
     paths:
       - 'tests/vulkan/test_upscaling_hook.c'
+      - 'tests/vulkan/benchmark_luma_hook.c'
       - 'app/streaming/video/ffmpeg-renderers/plvk.cpp'
       - '.github/workflows/vulkan-upscaling-tests.yml'
   pull_request:
     paths:
       - 'tests/vulkan/test_upscaling_hook.c'
+      - 'tests/vulkan/benchmark_luma_hook.c'
       - 'app/streaming/video/ffmpeg-renderers/plvk.cpp'
       - '.github/workflows/vulkan-upscaling-tests.yml'
 permissions:
@@ -34,3 +36,5 @@ jobs:
           chmod 700 "$XDG_RUNTIME_DIR"
           echo "Using $icd"
           ./test_upscaling_hook
+          cc -std=c11 -Wall -Wextra -Werror tests/vulkan/benchmark_luma_hook.c $(pkg-config --cflags --libs libplacebo) -o benchmark_luma_hook
+          ./benchmark_luma_hook

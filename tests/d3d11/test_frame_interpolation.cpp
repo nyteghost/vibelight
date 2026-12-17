@@ -9,6 +9,9 @@
 #include "streaming/video/ffmpeg-renderers/d3d11frameinterpolation.h"
 #include "streaming/video/ffmpeg-renderers/d3d11framegenerationprocessor.h"
 #include "streaming/video/ffmpeg-renderers/d3d11framedecodersnapshot.h"
+#include "streaming/video/ffmpeg-renderers/d3d11framegenerationpipeline.h"
+#include <chrono>
+#include <thread>
 using Microsoft::WRL::ComPtr;
 static void check(HRESULT hr,const char* msg) {
     if(FAILED(hr)){std::fprintf(stderr,"%s: %08lx\n",msg,(unsigned long)hr);throw std::runtime_error(msg);}
@@ -121,6 +124,67 @@ static void testDecoderSnapshots(ID3D11Device* d,ID3D11DeviceContext* ctx,FrameG
     for(UINT row=0;row<h/2;row++)for(UINT x=0;x<w;x++)
         require(std::abs(c[row*w+x]-uv[row*pw+x]/255.0f)<0.00001f,"NV12 chroma mismatch");
     std::puts("Actual synthetic NV12 WARP plane snapshot passed");
+}
+static void testPipeline(ID3D11Device* d,ID3D11DeviceContext* ctx){
+    using Pipeline=FrameGenerationPipeline;
+    using Clock=std::chrono::steady_clock;
+    Pipeline p;check(p.initialize(d,ctx,&D3DCompile,true),"pipeline init");
+    Pipeline::Config config{32,32,24,48,2,false,false,7,5000};
+    require(p.configure(config),"pipeline configure");
+    auto make=[&](UINT w,UINT h,DXGI_FORMAT fmt,UINT pitch,const unsigned char* bytes){
+        D3D11_TEXTURE2D_DESC td{};td.Width=w;td.Height=h;td.MipLevels=1;td.ArraySize=1;
+        td.Format=fmt;td.SampleDesc.Count=1;td.Usage=D3D11_USAGE_IMMUTABLE;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA init{};init.pSysMem=bytes;init.SysMemPitch=pitch;
+        ComPtr<ID3D11Texture2D> tex;ComPtr<ID3D11ShaderResourceView> v;
+        check(d->CreateTexture2D(&td,&init,tex.GetAddressOf()),"pipeline texture");
+        check(d->CreateShaderResourceView(tex.Get(),nullptr,v.GetAddressOf()),"pipeline SRV");
+        return v;
+    };
+    std::vector<unsigned char> y(32*32),uv(32*16,128);
+    for(UINT i=0;i<y.size();i++)y[i]=static_cast<unsigned char>(16+i%220);
+    auto a=make(32,32,DXGI_FORMAT_R8_UNORM,32,y.data());
+    auto c=make(16,16,DXGI_FORMAT_R8G8_UNORM,32,uv.data());
+    Pipeline::SourceFrame first{{1,100000,7},{a.Get(),c.Get()},123};
+    Pipeline::SourceFrame next{{2,141666,7},{a.Get(),c.Get()},123};
+    require(!p.beginPair(first,next,141666,183332,1000,false,false),"cold budget admitted");
+    auto wrong=next;wrong.colorIdentity=124;
+    require(!p.calibrateOffline(first,wrong,150000),"color mismatch admitted");
+    require(!p.beginPair(first,next,141666,183332,1000,true,false),"real priority violated");
+    // Use deterministic monotonic timestamps for policy tests; Flush and
+    // bounded waits are in the test only, never in the pipeline.
+    uint64_t now=200000;
+    for(unsigned i=0;i<8;i++){
+        require(p.calibrateOffline(first,next,now),"offline calibration");
+        ctx->Flush();
+        auto deadline=Clock::now()+std::chrono::milliseconds(100);
+        do {p.poll(now+100);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+        while(Clock::now()<deadline);
+        now+=1000;
+        if(p.estimate(now).valid)break;
+    }
+    require(p.estimate(now).valid,"pipeline timing did not warm up");
+    // Admission itself depends on measured cost; do not assume a slow
+    // software runner is capable of real-time generation.
+    if(p.allows(now)){
+        first.source={3,now,7};next.source={4,now+41666,7};
+        require(p.beginPair(first,next,now+41666,now+83332,1000,false,false),"warm pair rejected");
+        auto prepared=p.prepare(now+41666,1000,now+83332,1000,false);
+        if(prepared.wakeUs)prepared=p.prepare(prepared.wakeUs,1000,now+83332,1000,false);
+        require(prepared.ticket.token&&prepared.views.luma&&prepared.views.chroma,"no generated ticket");
+        auto token=prepared.ticket.token;
+        require(!p.finish(token,Pipeline::Controller::Result::Accepted),"unauthorized submission counted");
+        require(p.authorize(token,prepared.ticket.targetUs,now+83332,1000,false),"authorization");
+        require(p.finish(token,Pipeline::Controller::Result::Accepted),"simulated native acceptance");
+        require(!p.finish(token,Pipeline::Controller::Result::Accepted),"duplicate finish");
+        require(p.counters().accepted==1,"counter mismatch");
+        require(!p.beginPair(first,next,now+41666,now+83332,1000,false,false),"duplicate source admitted");
+        std::puts("Unified pipeline generated ticket, authorization and accounting passed (simulated presentation)");
+    }else std::puts("Unified pipeline budget rejected measured WARP workload; no generated submission");
+    config.epoch=8;require(p.configure(config),"epoch reset");
+    require(!p.estimate(now).valid,"stale timing after reset");
+    require(!p.beginPair(first,next,now+41666,now+83332,1000,false,false),"old epoch admitted");
+    require(!p.prepare(now,1000,now+83332,1000,false).ticket.token,"stale ticket after reset");
+    std::puts("Unified pipeline cold-budget, color identity and epoch checks passed");
 }
 int main(){
     try{
@@ -265,6 +329,7 @@ int main(){
         }
         puts("Pruned/exhaustive full-field and all-phase parity passed (10 fixtures)");
         testDecoderSnapshots(d.Get(),ctx.Get(),processor);
+        testPipeline(d.Get(),ctx.Get());
         puts("D3D11 standalone planar motion estimation and interpolation passed");
         return 0;
     }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}

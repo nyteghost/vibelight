@@ -114,12 +114,26 @@ ApplicationWindow {
         objectName: "remotePlayDialog"
         title: qsTr("PS5 Remote Play (external client)")
         property string launchMessage: ""
+        property bool checkingConsole: false
+        property string consoleMessage: ""
         width: Math.min(480, window.width - 24)
         standardButtons: Dialog.Close
         onOpened: {
             remotePlayPath.text = SystemProperties.remotePlayClientPath()
             launchMessage = ""
+            consoleMessage = ""
             remotePlayPath.forceActiveFocus()
+        }
+        onClosed: {
+            SystemProperties.cancelPs5Check()
+            checkingConsole = false
+        }
+        Connections {
+            target: SystemProperties
+            function onPs5CheckCompleted(message) {
+                remotePlayDialog.checkingConsole = false
+                remotePlayDialog.consoleMessage = message
+            }
         }
         contentItem: ColumnLayout {
             spacing: 10
@@ -127,6 +141,33 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 text: qsTr("Launch an installed chiaki-ng client to pair with and stream from your PlayStation. Video, controller input, account sign-in and console pairing remain in chiaki-ng, not Vibelight.")
+            }
+            TextField {
+                id: consoleAddress
+                Layout.fillWidth: true
+                placeholderText: qsTr("Your PS5 private IPv4 address (optional)")
+                enabled: !remotePlayDialog.checkingConsole
+                selectByMouse: true
+            }
+            Button {
+                text: qsTr("Check PS5 status (LAN)")
+                enabled: !remotePlayDialog.checkingConsole && consoleAddress.text.trim().length > 0
+                onClicked: {
+                    remotePlayDialog.checkingConsole = true
+                    remotePlayDialog.consoleMessage = qsTr("Checking console…")
+                    var error = SystemProperties.checkPs5Address(consoleAddress.text)
+                    if (error) {
+                        remotePlayDialog.checkingConsole = false
+                        remotePlayDialog.consoleMessage = error
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                visible: remotePlayDialog.consoleMessage.length > 0
+                text: remotePlayDialog.consoleMessage
             }
             TextField {
                 id: remotePlayPath

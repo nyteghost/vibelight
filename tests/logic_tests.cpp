@@ -2,6 +2,7 @@
 //   g++ -std=c++17 -Wall -Wextra -I app tests/logic_tests.cpp -o logic_tests && ./logic_tests
 
 #include "streaming/vibelight_logic.h"
+#include "backend/ps5discoverypolicy.h"
 #include "settings/hostprofile.h"
 
 #include <cmath>
@@ -554,8 +555,22 @@ static void testBottleneckConflictingMeasurements()
     CHECK(vibelight::analyzeBottleneck(in).suggestedMbps == 0);
 }
 
+static void testPs5DiscoveryParsing()
+{
+    using vibelight::Ps5DiscoveryState;
+    using vibelight::parsePs5Discovery;
+    CHECK(parsePs5Discovery("HTTP/1.1 200 OK\nDevice-Discovery-Protocol-Version: 00030010\n") == Ps5DiscoveryState::Ready);
+    CHECK(parsePs5Discovery("HTTP/1.1 620 Standby\r\ndevice-discovery-protocol-version:00030010\r\n") == Ps5DiscoveryState::Standby);
+    CHECK(parsePs5Discovery("HTTP/1.1 200 OK\n") == Ps5DiscoveryState::Unknown);
+    CHECK(parsePs5Discovery("HTTP/1.1 200 OK\ndevice-discovery-protocol-version:00020020\n") == Ps5DiscoveryState::Unknown);
+    CHECK(parsePs5Discovery("HTTP/1.1 200 OK\ndevice-discovery-protocol-version:00030010\ndevice-discovery-protocol-version:00020020\n") == Ps5DiscoveryState::Unknown);
+    CHECK(parsePs5Discovery("HTTP/1.1 2000 OK\ndevice-discovery-protocol-version:00030010\n") == Ps5DiscoveryState::Unknown);
+    CHECK(parsePs5Discovery(std::string(2049, 'x')) == Ps5DiscoveryState::Unknown);
+}
+
 int main()
 {
+    testPs5DiscoveryParsing();
     testBottleneckConflictingMeasurements();
     testHostProfileBounds();
     testKeys();

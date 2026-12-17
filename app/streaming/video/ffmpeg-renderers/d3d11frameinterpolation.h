@@ -1,13 +1,15 @@
 #pragma once
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Standalone luma-only block-motion experiment, not a live frame generator.
+// Standalone planar video block-motion experiment, not a live frame generator.
 inline constexpr char kFrameInterpolationCompute[] = R"HLSL(
 Texture2D<float> previousFrame : register(t0);
 Texture2D<float> nextFrame : register(t1);
 Texture2D<float4> motionIn : register(t2);
 RWTexture2D<float4> motionOut : register(u0);
 RWTexture2D<float> outputLuma : register(u1);
-SamplerState linearClamp : register(s0);
+Texture2D<float2> previousChroma : register(t3);
+Texture2D<float2> nextChroma : register(t4);
+RWTexture2D<float2> outputChroma : register(u2);
 cbuffer Config : register(b0) {
     uint width;
     uint height;
@@ -52,11 +54,24 @@ void estimate(uint3 id:SV_DispatchThreadID) {
     if(id.x>=(width+7)/8||id.y>=(height+7)/8)return;
     int2 origin=int2(id.xy)*8;
     float3 forward=findMotion(origin,false);
-    float3 backward=findMotion(origin,true);
+    // Compare the reverse match at the forward-displaced origin.
+    float3 backward=findMotion(origin+int2(forward.xy),true);
     // A conservative local confidence gate, not a global scene-cut detector.
     bool reliable=max(forward.z,backward.z)<0.06 &&
                   all(abs(forward.xy+backward.xy)<=float2(1,1));
     motionOut[id.xy]=float4(forward.xy,reliable?1.0:0.0,max(forward.z,backward.z));
+}
+// Explicit fractional interpolation makes the reference independent of the
+// hardware sampler's subtexel quantization. Coordinates are texel centers
+// expressed as integer indices, not normalized UVs.
+float bilinearLuma(float2 p,bool reverse) {
+    int2 q=int2(floor(p));
+    float2 f=frac(p);
+    float a=reverse?sampleNext(q):samplePrev(q);
+    float b=reverse?sampleNext(q+int2(1,0)):samplePrev(q+int2(1,0));
+    float c=reverse?sampleNext(q+int2(0,1)):samplePrev(q+int2(0,1));
+    float d=reverse?sampleNext(q+int2(1,1)):samplePrev(q+int2(1,1));
+    return lerp(lerp(a,b,f.x),lerp(c,d,f.x),f.y);
 }
 [numthreads(8,8,1)]
 void interpolate(uint3 id:SV_DispatchThreadID) {
@@ -69,10 +84,36 @@ void interpolate(uint3 id:SV_DispatchThreadID) {
         outputLuma[id.xy]=t<0.5?samplePrev(int2(id.xy)):sampleNext(int2(id.xy));
         return;
     }
-    float2 p=float2(id.xy)+0.5;
-    float2 size=float2(width,height);
-    float a=previousFrame.SampleLevel(linearClamp,(p-motion.xy*t)/size,0);
-    float b=nextFrame.SampleLevel(linearClamp,(p+motion.xy*(1-t))/size,0);
+    float2 p=float2(id.xy);
+    float a=bilinearLuma(p-motion.xy*t,false);
+    float b=bilinearLuma(p+motion.xy*(1-t),true);
     outputLuma[id.xy]=lerp(a,b,t);
+}
+float2 chromaAt(int2 p,bool reverse) {
+    int2 last=int2((width+1)/2,(height+1)/2)-1;
+    p=clamp(p,int2(0,0),last);
+    return reverse?nextChroma.Load(int3(p,0)):previousChroma.Load(int3(p,0));
+}
+float2 bilinearChroma(float2 p,bool reverse) {
+    int2 q=int2(floor(p));
+    float2 f=frac(p);
+    return lerp(lerp(chromaAt(q,reverse),chromaAt(q+int2(1,0),reverse),f.x),
+                lerp(chromaAt(q+int2(0,1),reverse),chromaAt(q+int2(1,1),reverse),f.x),f.y);
+}
+[numthreads(8,8,1)]
+void interpolateChroma(uint3 id:SV_DispatchThreadID) {
+    if(id.x>=(width+1)/2||id.y>=(height+1)/2)return;
+    // For centered 4:2:0 with the same siting on both inputs, each
+    // chroma sample covers a 2x2 luma region. Motion is in luma pixels.
+    float4 motion=motionIn.Load(int3(id.xy/4,0));
+    float t=saturate(phase);
+    if(motion.z<0.5) {
+        outputChroma[id.xy]=chromaAt(int2(id.xy),t>=0.5);
+        return;
+    }
+    float2 p=float2(id.xy);
+    float2 d=motion.xy*0.5;
+    outputChroma[id.xy]=lerp(bilinearChroma(p-d*t,false),
+                            bilinearChroma(p+d*(1-t),true),t);
 }
 )HLSL";

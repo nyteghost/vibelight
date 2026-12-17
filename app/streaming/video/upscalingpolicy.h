@@ -21,6 +21,15 @@ inline bool neuralUpscalingEligible(int sw, int sh, int dw, int dh, int fps)
            (dw > sw || dh > sh) && dw <= sw * 2 && dh <= sh * 2;
 }
 
+// First native compute experiment: meaningful enlargement in both axes,
+// no HDR or unsupported preference, and the existing source/FPS bounds.
+inline bool tinyNeuralEligible(int sw, int sh, int dw, int dh, int fps, bool hdr, int mode)
+{
+    return !hdr && (mode == 1 || mode == 2) &&
+           neuralUpscalingEligible(sw, sh, dw, dh, fps) &&
+           dw * 10 >= sw * 13 && dh * 10 >= sh * 13;
+}
+
 // Session-local, one-way fallback. CPU submission wall time and recent GPU
 // pass estimates are different measurements; never add them together or
 // substitute a missing GPU sample with zero.

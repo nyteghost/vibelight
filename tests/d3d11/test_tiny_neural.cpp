@@ -10,6 +10,7 @@
 #include "streaming/video/ffmpeg-renderers/tinylumamodel.h"
 #include "streaming/video/ffmpeg-renderers/d3d11tinyneuralsr.h"
 #include "streaming/video/ffmpeg-renderers/d3d11tinylumavideo.h"
+#include "streaming/video/ffmpeg-renderers/d3d11tinyneuralpresent.h"
 using Microsoft::WRL::ComPtr;
 static void check(HRESULT hr, const char* what) {
     if (FAILED(hr)) { std::fprintf(stderr,"%s: 0x%08lx\n",what,(unsigned long)hr); throw std::runtime_error(what); }
@@ -32,6 +33,84 @@ static std::vector<float> reference(const std::vector<float>& src, int w, int h)
         }
     }
     return out;
+}
+static void testPresentation(ID3D11Device* d, ID3D11DeviceContext* ctx,
+        ID3D11ShaderResourceView* neural, ID3D11ShaderResourceView* original,
+        const std::vector<float>& expected, int w,int h,int pw,int ph,bool array,float off,float scale) {
+    const char vsSource[] =
+        "struct Out { float4 pos:SV_POSITION; float2 tex:TEXCOORD0; };"
+        "Out main(uint id:SV_VertexID) { float2 p=float2((id<<1)&2,id&2);"
+        "Out o; o.pos=float4(p*float2(2,-2)+float2(-1,1),0,1); o.tex=p; return o; }";
+    // Vertex shader writes normalized active coordinates. Scale them to the
+    // original padded source using a matching test constant buffer in the VS.
+    const char vsPadded[] =
+        "cbuffer Scale:register(b0){float2 uvScale;float2 pad;};"
+        "struct Out {float4 pos:SV_POSITION;float2 tex:TEXCOORD0;};"
+        "Out main(uint id:SV_VertexID){float2 p=float2((id<<1)&2,id&2);"
+        "Out o;o.pos=float4(p*float2(2,-2)+float2(-1,1),0,1);o.tex=p*uvScale;return o;}";
+    (void)vsSource;
+    ComPtr<ID3DBlob> vs,ps,errors;
+    check(D3DCompile(vsPadded,sizeof(vsPadded)-1,"vs",nullptr,nullptr,"main","vs_5_0",0,0,vs.GetAddressOf(),nullptr),"presentation VS");
+    const D3D_SHADER_MACRO macros[]={{"UPSCALE_ARRAY_VIEW","1"},{nullptr,nullptr}};
+    HRESULT hr=D3DCompile(kTinyNeuralPresent,sizeof(kTinyNeuralPresent)-1,"ps",array?macros:nullptr,nullptr,"main","ps_5_0",0,0,ps.GetAddressOf(),errors.GetAddressOf());
+    if(FAILED(hr)&&errors)std::fwrite(errors->GetBufferPointer(),1,errors->GetBufferSize(),stderr);
+    check(hr,"presentation PS");
+    ComPtr<ID3D11VertexShader> vertex;
+    ComPtr<ID3D11PixelShader> pixel;
+    check(d->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,vertex.GetAddressOf()),"presentation VS object");
+    check(d->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,pixel.GetAddressOf()),"presentation PS object");
+    float vcb[4]={float(w)/pw,float(h)/ph,0,0};
+    float pcb[24]={};pcb[0]=pcb[5]=pcb[10]=1;pcb[18]=pcb[19]=1;pcb[20]=float(w);pcb[21]=float(h);
+    D3D11_BUFFER_DESC bd{};bd.Usage=D3D11_USAGE_IMMUTABLE;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    D3D11_SUBRESOURCE_DATA init{};ComPtr<ID3D11Buffer> vb,pb;
+    bd.ByteWidth=sizeof(vcb);init.pSysMem=vcb;check(d->CreateBuffer(&bd,&init,vb.GetAddressOf()),"VS constants");
+    bd.ByteWidth=sizeof(pcb);init.pSysMem=pcb;check(d->CreateBuffer(&bd,&init,pb.GetAddressOf()),"PS constants");
+    std::vector<unsigned char> chroma(pw*ph/2),decoy(pw*ph/2,0);
+    for(size_t i=0;i<chroma.size();i+=2){chroma[i]=128;chroma[i+1]=192;}
+    D3D11_TEXTURE2D_DESC td{};td.Width=pw/2;td.Height=ph/2;td.MipLevels=1;td.ArraySize=array?2:1;
+    td.Format=DXGI_FORMAT_R8G8_UNORM;td.SampleDesc.Count=1;td.Usage=D3D11_USAGE_IMMUTABLE;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA cs[2]{};cs[0].pSysMem=array?decoy.data():chroma.data();cs[0].SysMemPitch=pw;
+    cs[1].pSysMem=chroma.data();cs[1].SysMemPitch=pw;
+    ComPtr<ID3D11Texture2D> ct,output,staging;
+    check(d->CreateTexture2D(&td,cs,ct.GetAddressOf()),"chroma texture");
+    D3D11_SHADER_RESOURCE_VIEW_DESC sv{};sv.Format=td.Format;
+    sv.ViewDimension=array?D3D11_SRV_DIMENSION_TEXTURE2DARRAY:D3D11_SRV_DIMENSION_TEXTURE2D;
+    if(array){sv.Texture2DArray.MipLevels=1;sv.Texture2DArray.FirstArraySlice=1;sv.Texture2DArray.ArraySize=1;}
+    else sv.Texture2D.MipLevels=1;
+    ComPtr<ID3D11ShaderResourceView> cv;check(d->CreateShaderResourceView(ct.Get(),&sv,cv.GetAddressOf()),"chroma SRV");
+    td.Width=w*2;td.Height=h*2;td.ArraySize=1;td.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_RENDER_TARGET;
+    check(d->CreateTexture2D(&td,nullptr,output.GetAddressOf()),"presentation output");
+    ComPtr<ID3D11RenderTargetView> rt;check(d->CreateRenderTargetView(output.Get(),nullptr,rt.GetAddressOf()),"presentation RTV");
+    td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    check(d->CreateTexture2D(&td,nullptr,staging.GetAddressOf()),"presentation staging");
+    D3D11_SAMPLER_DESC sampler{};sampler.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sampler.AddressU=sampler.AddressV=sampler.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;sampler.ComparisonFunc=D3D11_COMPARISON_ALWAYS;
+    sampler.MaxLOD=D3D11_FLOAT32_MAX;sampler.MaxAnisotropy=1;
+    ComPtr<ID3D11SamplerState> sm;check(d->CreateSamplerState(&sampler,sm.GetAddressOf()),"presentation sampler");
+    D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;
+    ComPtr<ID3D11RasterizerState> rs;check(d->CreateRasterizerState(&rd,rs.GetAddressOf()),"presentation rasterizer");
+    D3D11_VIEWPORT viewport{0,0,float(w*2),float(h*2),0,1};ctx->RSSetViewports(1,&viewport);ctx->RSSetState(rs.Get());
+    ctx->IASetInputLayout(nullptr);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(vertex.Get(),nullptr,0);ctx->VSSetConstantBuffers(0,1,vb.GetAddressOf());
+    ctx->PSSetShader(pixel.Get(),nullptr,0);ctx->PSSetConstantBuffers(0,1,pb.GetAddressOf());ctx->PSSetSamplers(0,1,sm.GetAddressOf());
+    ID3D11ShaderResourceView* inputs[]={neural,cv.Get(),original};ctx->PSSetShaderResources(0,3,inputs);
+    ctx->OMSetRenderTargets(1,rt.GetAddressOf(),nullptr);ctx->Draw(3,0);
+    ctx->ClearState();ctx->CopyResource(staging.Get(),output.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};check(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped),"presentation readback");
+    float maxError=0;bool valid=true;
+    for(int y=0;y<h*2;y++){
+        const auto row=reinterpret_cast<const float*>(static_cast<const char*>(mapped.pData)+y*mapped.RowPitch);
+        for(int x=0;x<w*2;x++){
+            const float want[]={off+scale*expected[y*w*2+x],128.0f/255,192.0f/255,1};
+            for(int c=0;c<4;c++){
+                float e=std::abs(row[x*4+c]-want[c]);maxError=std::max(maxError,e);
+                if(!std::isfinite(row[x*4+c])||e>0.0003f)valid=false;
+            }
+        }
+    }
+    ctx->Unmap(staging.Get(),0);
+    std::printf("Neural presentation %s max error %.8f\n",array?"array":"2D",maxError);
+    if(!valid)throw std::runtime_error("neural presentation parity failed");
 }
 static void testVideoAdapter(ID3D11Device* d, ID3D11DeviceContext* ctx) {
     TinyLumaVideoProcessor processor;
@@ -91,6 +170,7 @@ static void testVideoAdapter(ID3D11Device* d, ID3D11DeviceContext* ctx) {
         // Verify resource reuse, not an allocation on every frame.
         if(processor.dispatch(ctx,input.Get(),w,h,limited)!=result)
             throw std::runtime_error("same-size output was not reused");
+        testPresentation(d,ctx,result,input.Get(),expected,w,h,pw,ph,array!=0,off,scale);
     }
 }
 int main(){

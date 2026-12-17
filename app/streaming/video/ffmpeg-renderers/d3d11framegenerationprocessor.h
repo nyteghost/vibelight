@@ -21,14 +21,15 @@ class FrameGenerationProcessor {
 public:
     struct Input { ID3D11ShaderResourceView* luma; ID3D11ShaderResourceView* chroma; };
     struct Output { ID3D11ShaderResourceView* luma=nullptr; ID3D11ShaderResourceView* chroma=nullptr; };
-    HRESULT initialize(ID3D11Device* d,decltype(&D3DCompile) compile){
+    HRESULT initialize(ID3D11Device* d,decltype(&D3DCompile) compile,bool pruneSearch=false){
         if(!d||!compile||m_device)return E_INVALIDARG;
         Ptr<ID3D11ComputeShader> shaders[4];
         const char* names[]={"estimate","classifyScene","interpolate","interpolateChroma"};
+        const D3D_SHADER_MACRO prune[]={{"PRUNE_MOTION_SEARCH","1"},{nullptr,nullptr}};
         for(int i=0;i<4;i++){
             Ptr<ID3DBlob> code;
             HRESULT hr=compile(kFrameInterpolationCompute,sizeof(kFrameInterpolationCompute)-1,
-                "framegen",nullptr,nullptr,names[i],"cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code.GetAddressOf(),nullptr);
+                "framegen",i==0&&pruneSearch?prune:nullptr,nullptr,names[i],"cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code.GetAddressOf(),nullptr);
             if(FAILED(hr))return hr;
             hr=d->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,shaders[i].GetAddressOf());
             if(FAILED(hr))return hr;

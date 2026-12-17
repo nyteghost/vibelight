@@ -51,7 +51,7 @@ struct Stats{
     }
 };
 static void run(ID3D11Device* d,ID3D11DeviceContext* ctx,FrameGenerationProcessor& processor,
-                UINT w,UINT h,bool moving,int iterations){
+                UINT w,UINT h,bool moving,int iterations,const char* variant){
     std::vector<float> a(w*h),b(w*h),uv(w*h/2,0.5f);
     UINT seed=123;
     for(auto& v:a){seed=1664525u*seed+1013904223u;v=float(seed>>16)/65535.0f;}
@@ -95,8 +95,8 @@ static void run(ID3D11Device* d,ID3D11DeviceContext* ctx,FrameGenerationProcesso
         cpu.v.push_back(std::chrono::duration<double,std::milli>(end-start).count());
     }
     require(!total.v.empty(),"all timestamp samples disjoint or invalid");
-    std::printf("%ux%u %s accepted=%zu rejected=%d: pair p50=%.3f ms p95=%.3f ms; phase p50=%.3f ms p95=%.3f ms; pair+3 phases p50=%.3f ms p95=%.3f ms; CPU submission p50=%.3f ms\n",
-        w,h,moving?"translated":"static",total.v.size(),rejected,pair.percentile(.5),pair.percentile(.95),
+    std::printf("%s %ux%u %s accepted=%zu rejected=%d: pair p50=%.3f ms p95=%.3f ms; phase p50=%.3f ms p95=%.3f ms; pair+3 phases p50=%.3f ms p95=%.3f ms; CPU submission p50=%.3f ms\n",
+        variant,w,h,moving?"translated":"static",total.v.size(),rejected,pair.percentile(.5),pair.percentile(.95),
         phase.percentile(.5),phase.percentile(.95),total.percentile(.5),total.percentile(.95),cpu.percentile(.5));
 }
 static void testAsyncRing(ID3D11Device* d,ID3D11DeviceContext* ctx,FrameGenerationProcessor& processor){
@@ -148,12 +148,13 @@ int main(int argc,char** argv){
         FrameGenerationProcessor processor;
         check(processor.initialize(d.Get(),&D3DCompile),"initialize");
         testAsyncRing(d.Get(),ctx.Get(),processor);
+        FrameGenerationProcessor pruned;
+        check(pruned.initialize(d.Get(),&D3DCompile,true),"pruned init");
         for(bool moving:{false,true}){
-            run(d.Get(),ctx.Get(),processor,160,90,moving,hardware?15:5);
-            run(d.Get(),ctx.Get(),processor,320,180,moving,hardware?15:5);
-            if(hardware){
-                run(d.Get(),ctx.Get(),processor,640,360,moving,15);
-                run(d.Get(),ctx.Get(),processor,1280,720,moving,15);
+            const UINT widths[]={160,320,640,1280},heights[]={90,180,360,720};
+            for(int i=0;i<(hardware?4:2);i++){
+                run(d.Get(),ctx.Get(),processor,widths[i],heights[i],moving,hardware?15:5,"exhaustive");
+                run(d.Get(),ctx.Get(),pruned,widths[i],heights[i],moving,hardware?15:5,"pruned");
             }
         }
         std::puts("Benchmark completed; excludes decoder, snapshots, rendering, presentation and network.");

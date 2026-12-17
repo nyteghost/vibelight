@@ -24,7 +24,7 @@ float samplePrev(int2 p) {
 float sampleNext(int2 p) {
     return nextFrame.Load(int3(clamp(p,int2(0,0),int2(width,height)-1),0));
 }
-float searchCost(int2 origin,int2 delta,bool reverse) {
+float searchCost(int2 origin,int2 delta,bool reverse,float bestRank,float penalty) {
     float cost=0.0;
     [loop] for(int j=0;j<8;j+=2) {
         [loop] for(int i=0;i<8;i+=2) {
@@ -33,11 +33,17 @@ float searchCost(int2 origin,int2 delta,bool reverse) {
             float b=reverse?samplePrev(p+delta):sampleNext(p+delta);
             cost+=abs(a-b);
         }
+#ifdef PRUNE_MOTION_SEARCH
+        // Remaining absolute differences are nonnegative. Abandon only if
+        // the partial ranked cost is already strictly worse, with a small
+        // floating-point margin. Preserve candidate order and tie behavior.
+        if(cost/16.0+penalty>bestRank+0.000001)return cost/16.0;
+#endif
     }
     return cost/16.0;
 }
 float3 findMotion(int2 origin,bool reverse) {
-    float best=searchCost(origin,int2(0,0),reverse);
+    float best=searchCost(origin,int2(0,0),reverse,2.0,0.0);
     // Exact static match is the minimum possible ranked cost.
     if(best==0.0)return float3(0,0,0);
     float bestRank=best;
@@ -45,8 +51,12 @@ float3 findMotion(int2 origin,bool reverse) {
     [loop] for(int dy=-4;dy<=4;dy++){
         [loop] for(int dx=-4;dx<=4;dx++){
             if(dx==0&&dy==0)continue;
-            float err=searchCost(origin,int2(dx,dy),reverse);
-            float rank=err+0.0001*float(abs(dx)+abs(dy));
+            float penalty=0.0001*float(abs(dx)+abs(dy));
+#ifdef PRUNE_MOTION_SEARCH
+            if(penalty>bestRank+0.000001)continue;
+#endif
+            float err=searchCost(origin,int2(dx,dy),reverse,bestRank,penalty);
+            float rank=err+penalty;
             if(rank<bestRank) {
                 bestRank=rank;best=err;move=int2(dx,dy);
             }

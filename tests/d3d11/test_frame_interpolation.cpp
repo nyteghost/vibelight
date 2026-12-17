@@ -129,11 +129,37 @@ int main(){
         check(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,&level,1,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,ctx.GetAddressOf()),"WARP");
         FrameGenerationProcessor processor;
         check(processor.initialize(d.Get(), &D3DCompile),"processor initialization");
+        FrameGenerationProcessor pruned;
+        check(pruned.initialize(d.Get(), &D3DCompile,true),"pruned processor initialization");
         auto pixels=[&](ID3D11ShaderResourceView* view,UINT channels){
             require(view!=nullptr,"missing processor SRV");
             ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
             ComPtr<ID3D11Texture2D> tex;check(resource.As(&tex),"output texture");
             return readback(d.Get(),ctx.Get(),tex.Get(),channels);
+        };
+        // Compare complete motion fields, scene decisions and every output
+        // sample, not only the central trusted translation block.
+        auto parity=[&](FrameGenerationProcessor::Input a,FrameGenerationProcessor::Input b,UINT w,UINT h){
+            require(processor.beginPair(ctx.Get(),a,b,w,h),"reference pair");
+            require(pruned.beginPair(ctx.Get(),a,b,w,h),"pruned pair");
+            auto compare=[&](ID3D11ShaderResourceView* x,ID3D11ShaderResourceView* y,UINT channels,const char* label){
+                auto v=pixels(x,channels),u=pixels(y,channels);
+                require(v.size()==u.size(),"parity size mismatch");
+                for(size_t i=0;i<v.size();i++){
+                    if(!std::isfinite(v[i])||!std::isfinite(u[i])||std::abs(v[i]-u[i])>0.000001f){
+                        std::fprintf(stderr,"%s mismatch index=%zu ref=%.9f pruned=%.9f\n",label,i,v[i],u[i]);
+                        throw std::runtime_error("pruned search parity");
+                    }
+                }
+            };
+            compare(processor.motionView(),pruned.motionView(),4,"motion");
+            compare(processor.sceneView(),pruned.sceneView(),1,"scene");
+            const float phases[]={0.25f,1.0f/3,0.5f,2.0f/3,0.75f};
+            for(float t:phases){
+                auto x=processor.render(ctx.Get(),t),y=pruned.render(ctx.Get(),t);
+                compare(x.luma,y.luma,1,"luma");compare(x.chroma,y.chroma,2,"chroma");
+            }
+            processor.invalidate();pruned.invalidate();
         };
         for(int scenario=0;scenario<4;scenario++){
             std::vector<float> a(W*H),b(W*H);
@@ -208,9 +234,36 @@ int main(){
             }
             processor.invalidate();
             require(!processor.render(ctx.Get(),0.5f).luma,"invalidated pair rendered");
+            parity(aViews,bViews,W,H);
             ctx->ClearState();
             std::printf("Scenario %d motion, global scene flag, luma and chroma phase checks passed\n",scenario);
         }
+        // Additional mixed patterns: odd dimensions, independent random
+        // frames, gradients, repeated texture, diagonal and edge motion.
+        for(int kind=0;kind<6;kind++){
+            constexpr UINT w=35,h=27,cw=(w+1)/2,ch=(h+1)/2;
+            std::vector<float> a(w*h),b(w*h),uv(cw*ch*2);
+            UINT seed=12345+kind;
+            for(UINT y=0;y<h;y++)for(UINT x=0;x<w;x++){
+                seed=1664525u*seed+1013904223u;
+                a[y*w+x]=kind==1?float(x+y)/float(w+h):kind==2?float((x+y)%4)/3:float(seed>>16)/65535;
+            }
+            for(UINT y=0;y<h;y++)for(UINT x=0;x<w;x++){
+                seed=1664525u*seed+1013904223u;
+                int dx=kind==3?4:kind==4?-3:2,dy=kind==3?4:kind==4?2:-1;
+                int sx=int(x)-dx,sy=int(y)-dy;
+                sx=sx<0?0:sx>=int(w)?int(w)-1:sx;
+                sy=sy<0?0:sy>=int(h)?int(h)-1:sy;
+                b[y*w+x]=kind==0?float(seed>>16)/65535:a[sy*w+sx];
+                if(kind==5)b[y*w+x]=0.9f*b[y*w+x]+0.05f;
+            }
+            for(size_t i=0;i<uv.size();i++)uv[i]=float(i%19)/18;
+            auto av=makeSurface(d.Get(),w,h,DXGI_FORMAT_R32_FLOAT,a.data());
+            auto bv=makeSurface(d.Get(),w,h,DXGI_FORMAT_R32_FLOAT,b.data());
+            auto cv=makeSurface(d.Get(),cw,ch,DXGI_FORMAT_R32G32_FLOAT,uv.data());
+            parity({av.srv.Get(),cv.srv.Get()},{bv.srv.Get(),cv.srv.Get()},w,h);
+        }
+        puts("Pruned/exhaustive full-field and all-phase parity passed (10 fixtures)");
         testDecoderSnapshots(d.Get(),ctx.Get(),processor);
         puts("D3D11 standalone planar motion estimation and interpolation passed");
         return 0;

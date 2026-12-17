@@ -12,6 +12,8 @@ NavigableDialog {
     property var speeds: null
     property string saveMessage: ""
     property bool saveFailed: false
+    property int headroomPercent: 25
+    readonly property int recommendation: speeds ? profileModel.provisionalBitrateMbps(speeds.capacityMbps, headroomPercent) : 0
     readonly property real hostWindowWidth: Overlay.overlay ? Overlay.overlay.width : (parent ? parent.width : 480)
     readonly property real hostWindowHeight: Overlay.overlay ? Overlay.overlay.height : (parent ? parent.height : 600)
     readonly property real maxValue: speeds ? Math.max(speeds.homeToWork, speeds.homeUp, speeds.workDown, speeds.workToHome, 1) : 1
@@ -25,6 +27,7 @@ NavigableDialog {
         hostId = uuid
         hostName = name
         speeds = null
+        headroomPercent = 25
         saveMessage = ""
         saveFailed = false
         progress = qsTr("Starting…")
@@ -58,7 +61,8 @@ NavigableDialog {
         }
         var values = profileModel.profileForComputer(index)
         // A profile can't hold more than its maximum, so a faster path is capped rather than refused.
-        var wantedKbps = speeds.suggestedMbps * 1000
+        var wantedKbps = recommendation * 1000
+        if (wantedKbps <= 0) return
         var maxKbps = speeds.maxBitrateKbps
         var capped = wantedKbps > maxKbps
         values.bitrateKbps = capped ? maxKbps : wantedKbps
@@ -145,8 +149,8 @@ NavigableDialog {
             Layout.fillWidth: true
         }
         Label {
-            visible: bottleneckDialog.speeds !== null && bottleneckDialog.speeds.suggestedMbps > 0
-            text: bottleneckDialog.speeds ? qsTr("Provisional TCP-based bitrate: %1 Mbps").arg(bottleneckDialog.speeds.suggestedMbps) : ""
+            visible: bottleneckDialog.speeds !== null && bottleneckDialog.recommendation > 0
+            text: bottleneckDialog.speeds ? qsTr("Provisional TCP-based bitrate: %1 Mbps").arg(bottleneckDialog.recommendation) : ""
             wrapMode: Text.Wrap
             Layout.fillWidth: true
         }
@@ -165,7 +169,7 @@ NavigableDialog {
             Accessible.role: Accessible.AlertMessage
         }
         Label {
-            text: qsTr("TCP estimate includes 25% headroom, not a validated streaming bitrate. UDP loss, jitter and sustainable stream bitrate are not measured. Internet speeds measured by speed.cloudflare.com.")
+            text: qsTr("TCP estimate uses the selected safety headroom, not a validated streaming bitrate. UDP loss, jitter and sustainable stream bitrate are not measured. Internet speeds measured by speed.cloudflare.com.")
             wrapMode: Text.Wrap
             opacity: 0.7
             font.pointSize: 9

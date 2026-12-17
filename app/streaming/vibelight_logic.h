@@ -433,12 +433,31 @@ struct BottleneckVerdict
     enum Limit { NotMeasured, HomeUpload, WorkDownload, Route, MostlyRoute };
     Limit limit = NotMeasured;
     std::string text;
-    int suggestedMbps = 0;   // 0 when homeToWork is missing; at least 1 once it was measured
+    int suggestedMbps = 0;   // zero if no safe whole-Mbps estimate
+    double capacityMbps = 0; // smallest valid forward TCP measurement
 };
 
 // Says what caps the stream bitrate: the home upload, the work download, or the route between.
-inline BottleneckVerdict analyzeBottleneck(const BottleneckInputs& in)
+inline bool validSpeed(const std::optional<double>& value)
 {
+    // Reject malformed or physically implausible diagnostic values.
+    return value && std::isfinite(*value) && *value > 0 && *value <= 1000000.0;
+}
+
+inline int provisionalTcpBitrate(double capacityMbps, int headroomPercent = 25)
+{
+    if (!std::isfinite(capacityMbps) || capacityMbps <= 0) return 0;
+    const double safe = (std::min)(capacityMbps * (100 - std::clamp(headroomPercent, 10, 50)) / 100.0, 100000.0);
+    if (safe < 1.0) return 0;
+    return (std::max)(1, int(std::floor(safe / 5.0 + 1e-9)) * 5);
+}
+
+inline BottleneckVerdict analyzeBottleneck(const BottleneckInputs& raw)
+{
+    BottleneckInputs in = raw;
+    for (auto* value : {&in.homeToWork, &in.workToHome, &in.homeUp, &in.homeDown, &in.workUp, &in.workDown}) {
+        if (!validSpeed(*value)) value->reset();
+    }
     BottleneckVerdict v;
     if (!in.homeToWork || !std::isfinite(*in.homeToWork) || *in.homeToWork <= 0) {
         v.text = "Couldn't reach the host; only the work end was tested.";
@@ -452,7 +471,8 @@ inline BottleneckVerdict analyzeBottleneck(const BottleneckInputs& in)
             capacity = (std::min)(capacity, *edgeSpeed);
         }
     }
-    v.suggestedMbps = (std::max)(1, (int)std::floor((std::min)(capacity * 0.75, 100000.0) / 5.0 + 1e-9) * 5);
+    v.capacityMbps = capacity;
+    v.suggestedMbps = provisionalTcpBitrate(capacity);
 
     std::string missing;
     if (!in.homeUp && in.workDown) {

@@ -515,6 +515,11 @@ void ComputerModel::cancelBottleneck()
     }
 }
 
+int ComputerModel::provisionalBitrateMbps(double capacityMbps, int headroomPercent) const
+{
+    return vibelight::provisionalTcpBitrate(capacityMbps, headroomPercent);
+}
+
 void ComputerModel::findBottleneckForComputer(int computerIndex)
 {
     if (computerIndex < 0 || computerIndex >= m_Computers.count()) {
@@ -562,7 +567,7 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
         auto progress = [&post](const QString& step) {
             post([step](ComputerModel* model) { emit model->bottleneckProgress(step); });
         };
-        auto value = [](const std::optional<double>& v) { return v ? *v : -1.0; };
+        auto value = [](const std::optional<double>& v) { return vibelight::validSpeed(v) ? *v : -1.0; };
 
         vibelight::BottleneckInputs in;
         QString hostNote;
@@ -622,6 +627,7 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
         result["hostNote"] = hostNote;
         result["verdict"] = QString::fromStdString(verdict.text);
         result["suggestedMbps"] = verdict.suggestedMbps;
+        result["capacityMbps"] = verdict.capacityMbps;
         result["maxBitrateKbps"] = vibelight::MaxProfileBitrateKbps;
         result["uuid"] = computerUuid;
 

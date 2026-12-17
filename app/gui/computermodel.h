@@ -72,6 +72,7 @@ public:
     // steps, then bottleneckCompleted. cancelBottleneck() aborts it; no completion is emitted after.
     Q_INVOKABLE void findBottleneckForComputer(int computerIndex);
     Q_INVOKABLE void cancelBottleneck();
+    Q_INVOKABLE int provisionalBitrateMbps(double capacityMbps, int headroomPercent) const;
 
     Q_INVOKABLE void chooseMonitorForComputer(int computerIndex);
     Q_INVOKABLE void setMonitorForComputer(int computerIndex, QString monitorId);

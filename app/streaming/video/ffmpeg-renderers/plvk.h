@@ -12,6 +12,7 @@
 #include <libplacebo/renderer.h>
 #include <libplacebo/vulkan.h>
 #include "overlaycompletion.h"
+#include "streaming/video/upscalingpolicy.h"
 #include "diagnostics/gputrace.h"
 
 #include <atomic>
@@ -197,6 +198,7 @@ private:
     const struct pl_hook* m_NeuralUpscaleHook = nullptr;
     bool m_NeuralUpscaleFailed = false;
     bool m_NeuralUpscaleLogged = false;
+    vibelight::NeuralUpscalingBudget m_NeuralBudget;
 
     // The libplacebo rendering state
     pl_log m_Log = nullptr;

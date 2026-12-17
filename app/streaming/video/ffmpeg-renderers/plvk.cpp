@@ -3041,8 +3041,10 @@ bool PlVkRenderer::renderMappedImage(pl_renderer renderer, const pl_frame& sourc
     // No GPU copy, renderer switch, or change to HDR handling.
     const auto enhancement = vibelight::upscalingMode(m_GpuUpscalingMode, src.w, src.h, dst.w, dst.h,
         pl_color_space_is_hdr(&source.color) || pl_color_space_is_hdr(&targetFrame.color));
-    if (enhancement == vibelight::UpscalingMode::Off)
+    if (enhancement == vibelight::UpscalingMode::Off) {
+        if (renderer == m_Renderer) m_NeuralBudget.interrupt();
         return pl_render_image(renderer, &source, &targetFrame, &params);
+    }
     auto enhanced = params;
     enhanced.upscaler = enhancement == vibelight::UpscalingMode::Sharp
         ? &pl_filter_ewa_lanczossharp : &pl_filter_ewa_lanczos;
@@ -3060,12 +3062,46 @@ bool PlVkRenderer::renderMappedImage(pl_renderer renderer, const pl_frame& sourc
             m_NeuralUpscaleLogged = true;
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Experimental neural shader submitted; execution and performance require validation");
         }
-        if (pl_render_image(renderer, &source, &targetFrame, &neural)) return true;
+        // The pass callback exposes recent per-pass GPU timing samples, not
+        // a synchronized duration for this particular frame. Keep it separate
+        // from CPU-side submission wall time, and never wait for the GPU here.
+        struct PassCost {
+            uint64_t ns = 0;
+            unsigned passes = 0, timed = 0;
+        } cost;
+        if (!neural.info_callback) {
+            neural.info_priv = &cost;
+            neural.info_callback = [](void* priv, const struct pl_render_info* info) {
+                auto& c = *static_cast<PassCost*>(priv);
+                ++c.passes;
+                if (!info || !info->pass || info->pass->num_samples <= 0 ||
+                    !info->pass->last || info->pass->last > 1000000000ULL ||
+                    c.ns > 1000000000ULL) return;
+                ++c.timed;
+                c.ns += info->pass->last;
+            };
+        }
+        const uint64_t startUs = LiGetMicroseconds();
+        if (pl_render_image(renderer, &source, &targetFrame, &neural)) {
+            const uint64_t endUs = LiGetMicroseconds();
+            const bool complete = cost.passes > 0 && cost.passes == cost.timed;
+            const auto reason = m_NeuralBudget.observe(m_MaxVideoFps,
+                endUs >= startUs ? endUs - startUs : 0, cost.ns / 1000, complete);
+            if (reason != vibelight::NeuralUpscalingBudget::Reason::None) {
+                m_NeuralUpscaleFailed = true;
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Neural upscaler disabled for renderer: sustained %s budget exceeded; conventional scaling on next frame",
+                    reason == vibelight::NeuralUpscalingBudget::Reason::Submission ?
+                        "render submission" : "recent GPU pass estimate");
+            }
+            return true;
+        }
         m_NeuralUpscaleFailed = true;
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Experimental neural render failed; disabling hook for this renderer");
         // A failed GPU cannot safely be retried; normal device recovery owns it.
         if (pl_gpu_is_failed(m_Vulkan->gpu)) return false;
     }
+    if (renderer == m_Renderer) m_NeuralBudget.interrupt();
     return pl_render_image(renderer, &source, &targetFrame, &enhanced);
 }
 

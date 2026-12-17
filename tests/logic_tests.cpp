@@ -569,8 +569,41 @@ static void testExperimentalUpscalingPolicy()
     CHECK(upscalingMode(2, 0, 720, 1920, 1080, false) == UpscalingMode::Off);
 }
 
+static void testNeuralUpscalingBudget()
+{
+    using Budget = vibelight::NeuralUpscalingBudget;
+    using Reason = Budget::Reason;
+    Budget cpu;
+    for (int i = 0; i < 30; ++i)
+        CHECK(cpu.observe(60, 10000, 10000, true) == Reason::None);
+    for (int i = 0; i < 11; ++i)
+        CHECK(cpu.observe(60, 6000, 0, false) == Reason::None);
+    CHECK(cpu.observe(60, 6000, 0, false) == Reason::Submission);
+    cpu.interrupt();
+    CHECK(cpu.observe(60, 1, 1, true) == Reason::Submission);
+    Budget gpu;
+    for (int i = 0; i < 30; ++i) gpu.observe(60, 1, 0, false);
+    for (int i = 0; i < 40; ++i)
+        CHECK(gpu.observe(60, 1, 10000, false) == Reason::None);
+    for (int i = 0; i < 11; ++i)
+        CHECK(gpu.observe(60, 1, 10000, true) == Reason::None);
+    CHECK(gpu.observe(60, 1, 10000, false) == Reason::None);
+    for (int i = 0; i < 11; ++i)
+        CHECK(gpu.observe(60, 1, 10000, true) == Reason::None);
+    CHECK(gpu.observe(60, 1, 10000, true) == Reason::GpuPassEstimate);
+    Budget transient;
+    for (int i = 0; i < 30; ++i) transient.observe(30, 1, 0, false);
+    for (int i = 0; i < 100; ++i)
+        CHECK(transient.observe(30, 6000, 10000, true) == Reason::None);
+    for (int i = 0; i < 11; ++i)
+        CHECK(transient.observe(30, 20000, 0, false) == Reason::None);
+    transient.interrupt();
+    CHECK(transient.observe(30, 20000, 0, false) == Reason::None);
+}
+
 int main()
 {
+    testNeuralUpscalingBudget();
     testExperimentalUpscalingPolicy();
     CHECK(vibelight::neuralUpscalingEligible(1280, 720, 1920, 1080, 60));
     CHECK(vibelight::neuralUpscalingEligible(1920, 1080, 3840, 2160, 60));

@@ -762,9 +762,9 @@ void ComputerModel::findBottleneckForComputer(int computerIndex, bool includeUdp
         QString udpStatus;
         QVariantList udpSamples;
         bool udpFailed = false;
-        if (includeUdp && !run.stoppedOnBusyHint && !run.hostRefusal && !run.measuredNothing && !tester->isCancelled()) {
+        if (includeUdp && !tester->isCancelled()) {
             const auto candidates = vibelight::udpProbeCandidatesKbps(verdict.capacityMbps);
-            if (skipHost || candidates.empty() || serverCert.isNull() || !useTrueUid) {
+            if (run.stoppedOnBusyHint || run.hostRefusal || run.measuredNothing || candidates.empty() || serverCert.isNull() || !useTrueUid) {
                 udpStatus = ComputerModel::tr("UDP sweep unavailable: requires a measured path and a compatible paired host.");
             } else {
                 try {

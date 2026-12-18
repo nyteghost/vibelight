@@ -42,8 +42,9 @@ ListModel {
     function indexOfUuid(uuid) { return uuid === "test-host" ? 0 : -1 }
     function generatePinString() { return "1234" }
     property int pairCount: 0
+    property int lastPairIndex: -1
     property string lastPairPin: ""
-    function pairComputer(index, pin) { pairCount++; lastPairPin = pin }
+    function pairComputer(index, pin) { pairCount++; lastPairIndex = index; lastPairPin = pin }
     function testConnectionForComputer(index) {}
     function wakeComputer(index) {}
     function recoveryAlias(uuid) { return lastRecoveryAlias }

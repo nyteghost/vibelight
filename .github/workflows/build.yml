@@ -113,16 +113,8 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -fPIC -I app -I app/backend tests/backend/tst_speedtest_preflight.cpp \
             app/backend/speedtest.cpp moc_speedtest.cpp $(pkg-config --cflags --libs Qt6Network) -o tst_speedtest_preflight
           ./tst_speedtest_preflight
-      - name: Exercise profile editor and app-tile launch
-        env:
-          QT_QPA_PLATFORM: offscreen
-          QT_QUICK_BACKEND: software
-        # Vibelight's UI tests use the stubs; the files are listed because tests/qml also
-        # holds upstream VRR-client tests written for its console UI and mocks.
-        run: |
-          for t in tst_launch tst_host2fa tst_hostprofile tst_settingsworkspace tst_pairing tst_bottleneck; do
-            /usr/lib/qt6/bin/qmltestrunner -input tests/qml/$t.qml -import tests/qml/stubs
-          done
+      - name: Exercise dashboard navigation, profiles, pairing and app launch
+        run: bash scripts/test-dashboard.sh qmake6
 
   # Runs the one-click updater script against throwaway folders on Windows.
   updater-tests:

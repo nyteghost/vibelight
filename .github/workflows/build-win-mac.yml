@@ -348,7 +348,7 @@ jobs:
           build/tests-macos/vrr/tst_vrrrenderpolicy
           build/tests-macos/haptics/tst_dualsensehaptics
           build/tests-macos/input/tst_toleranceinput
-          build/tests-macos/qml/tst_controllernavigation
+          bash scripts/test-dashboard.sh qmake
           build/tests-macos/qml/tst_calibrationhosts
           build/tests-macos/pyrowave/tst_pyrowavesdp
           build/tests-macos/pyrowave/tst_pyrowaveframing

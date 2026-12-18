@@ -32,6 +32,6 @@ run_suite vrr/captureclock tst_captureclock
 run_suite vrr/overlay tst_overlay
 run_suite input/tolerance tst_toleranceinput
 run_suite qml/calibration-hosts tst_calibrationhosts
-run_suite qml/controller-navigation tst_controllernavigation
+bash scripts/test-dashboard.sh "$qmake_command"
 run_suite pyrowave/udpaddress tst_pyrowaveudpaddress
 run_suite pyrowave/d3d11interop tst_pyrowaved3d11interop

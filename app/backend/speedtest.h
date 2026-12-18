@@ -40,6 +40,7 @@ public:
 
     void cancel() { m_Cancel = true; }
     bool isCancelled() const { return m_Cancel; }
+    const std::atomic<bool>& cancelToken() const { return m_Cancel; }
 
 private:
     SpeedLeg runStreamLeg(const char* name, bool host, bool upload, const QUrl& url,

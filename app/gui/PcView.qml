@@ -398,10 +398,15 @@ CenteredGridView {
                 }
                 NavigableMenuItem {
                     text: qsTr("Find the bottleneck")
-                    onTriggered: bottleneckDialog.start(index, model.name)
+                    onTriggered: bottleneckDialog.start(index, model.name, false)
                     visible: model.online && model.paired
                 }
 
+                NavigableMenuItem {
+                    text: qsTr("Find the bottleneck (TCP + UDP)")
+                    onTriggered: bottleneckDialog.start(index, model.name, true)
+                    visible: model.online && model.paired && !model.busy
+                }
                 NavigableMenuItem {
                     text: qsTr("Streaming profile…")
                     onTriggered: hostProfileDialog.edit(computerModel.profileForComputer(index))

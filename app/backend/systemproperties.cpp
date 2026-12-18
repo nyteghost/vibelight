@@ -17,6 +17,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QProcess>
+#include <QHostAddress>
+#include <QUdpSocket>
+#include <QNetworkDatagram>
+#include <QTimer>
+#include "backend/ps5discoverypolicy.h"
 #include <QSysInfo>
 #include <QUrl>
 #include <QUrlQuery>
@@ -611,6 +617,114 @@ bool SystemProperties::openDownloadFolder()
 {
     const QString folder = downloadFolder();
     return QDir().mkpath(folder) && QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+}
+
+QString SystemProperties::remotePlayClientPath() const
+{
+    return QSettings().value(QStringLiteral("vibelight/remotePlayClientPath")).toString();
+}
+
+QString SystemProperties::launchRemotePlayClient(const QString& executable)
+{
+    // This is an explicit local-user action, not a host-supplied application.
+    // No automatic search, downloads, shell command, or arbitrary arguments.
+    const QFileInfo selected(executable.trimmed());
+    if (!selected.isAbsolute() || !selected.isFile() || !selected.isExecutable())
+        return tr("Select the full path to an installed chiaki-ng executable.");
+    const QString program = selected.canonicalFilePath();
+    const QFileInfo actual(program);
+    if (program.isEmpty() || !actual.isFile() || !actual.isExecutable())
+        return tr("The selected executable is unavailable.");
+    const QString name = actual.fileName().toLower();
+#ifdef Q_OS_WIN
+    if (name != QStringLiteral("chiaki.exe") && name != QStringLiteral("chiaki-ng.exe"))
+        return tr("Select chiaki.exe or chiaki-ng.exe from your trusted installation.");
+    if (program.startsWith(QStringLiteral("//")) || program.startsWith(QStringLiteral("\\\\")))
+        return tr("Use a local installation, not a network executable.");
+#elif defined(Q_OS_LINUX)
+    if (name != QStringLiteral("chiaki") && name != QStringLiteral("chiaki-ng") &&
+        !(name.startsWith(QStringLiteral("chiaki")) && name.endsWith(QStringLiteral(".appimage"))))
+        return tr("Select an installed chiaki-ng binary or trusted chiaki AppImage.");
+#else
+    return tr("The external Remote Play launcher is currently supported on Windows and Linux.");
+#endif
+    if (!QProcess::startDetached(program, QStringList{}, actual.absolutePath()))
+        return tr("Could not launch the external Remote Play client.");
+    QSettings().setValue(QStringLiteral("vibelight/remotePlayClientPath"), program);
+    return {};
+}
+
+void SystemProperties::cancelPs5Check()
+{
+    if (!m_Ps5CheckSocket) return;
+    auto* socket = m_Ps5CheckSocket;
+    m_Ps5CheckSocket = nullptr;
+    socket->close();
+    socket->deleteLater();
+}
+
+QString SystemProperties::checkPs5Address(const QString& address)
+{
+    // Explicit unicast only. Never broadcast on the user's work network,
+    // resolve hostnames, scan ranges, wake a console, or send credentials.
+    if (m_Ps5CheckSocket) return tr("A console check is already running.");
+    QHostAddress target(address.trimmed());
+    if (target.protocol() != QAbstractSocket::IPv4Protocol ||
+        !(target.isInSubnet(QHostAddress("10.0.0.0"), 8) ||
+          target.isInSubnet(QHostAddress("172.16.0.0"), 12) ||
+          target.isInSubnet(QHostAddress("192.168.0.0"), 16) ||
+          target.isInSubnet(QHostAddress("100.64.0.0"), 10)))
+        return tr("Enter your own console's private IPv4 address on an authorized network.");
+
+    auto* socket = new QUdpSocket(this);
+    bool bound = false;
+    for (quint16 port = 9303; port <= 9319 && !bound; ++port)
+        bound = socket->bind(QHostAddress::AnyIPv4, port, QAbstractSocket::DontShareAddress);
+    if (!bound) bound = socket->bind(QHostAddress::AnyIPv4, 0, QAbstractSocket::DontShareAddress);
+    if (!bound) {
+        socket->deleteLater();
+        return tr("Could not open a local UDP socket.");
+    }
+    m_Ps5CheckSocket = socket;
+    const auto finish = [this, socket](const QString& message) {
+        if (m_Ps5CheckSocket != socket) return;
+        cancelPs5Check();
+        emit ps5CheckCompleted(message);
+    };
+    // Use protocol fields only (independent implementation, not Chiaki code).
+    QByteArray query("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:00030010\n");
+    query.append('\0');
+    connect(socket, &QUdpSocket::readyRead, this, [socket, target, finish, seen = 0]() mutable {
+        while (socket->hasPendingDatagrams()) {
+            const auto size = socket->pendingDatagramSize();
+            const auto datagram = socket->receiveDatagram(2048);
+            if (++seen > 128) {
+                finish(tr("Too many UDP responses; console check stopped."));
+                return;
+            }
+            if (size < 1 || size > 2048 || datagram.senderAddress() != target) continue;
+            const QByteArray payload = datagram.data();
+            const auto state = vibelight::parsePs5Discovery(
+                std::string_view(payload.constData(), size_t(payload.size())));
+            if (state == vibelight::Ps5DiscoveryState::Ready) {
+                finish(tr("A device at that address reports PS5 ready (unverified discovery response). Pair in chiaki-ng to authenticate."));
+                return;
+            }
+            if (state == vibelight::Ps5DiscoveryState::Standby) {
+                finish(tr("A device at that address reports PS5 standby (unverified discovery response). No wake command was sent."));
+                return;
+            }
+        }
+    });
+    if (socket->writeDatagram(query, target, 9302) != query.size()) {
+        cancelPs5Check();
+        return tr("Could not send the console status request.");
+    }
+    QTimer::singleShot(2500, socket, [finish, this, socket] {
+        if (m_Ps5CheckSocket == socket)
+            finish(tr("No matching PS5 response. Check its address, network and Remote Play settings; no response does not prove it is off."));
+    });
+    return {};
 }
 
 QString SystemProperties::problemReportUrl()

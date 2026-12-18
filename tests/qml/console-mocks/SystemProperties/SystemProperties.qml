@@ -14,6 +14,11 @@ QtObject {
     function startAsyncLoad() {}
     function waitForAsyncLoad() {}
 
+    signal ps5CheckCompleted(string message)
+    function cancelPs5Check() {}
+    function checkPs5Address(address) { return "Test mock: no network" }
+    function remotePlayClientPath() { return "" }
+    function launchRemotePlayClient(path) { return "Test mock: no process" }
     property bool hasDesktopEnvironment: true
     property bool isGamescopeSession: false
     property bool supportsSteamPerformanceOverlayWarning: false

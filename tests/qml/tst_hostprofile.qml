@@ -184,20 +184,25 @@ Item {
             reopen({ bitrateKbps: 12345 })
             compare(bitrateField().contentItem.text, "12.345")
         }
-        function test_stepButtonsMoveHalfMbps() {
+        // Qt 6.11 does not expose increase() through this QML import.
+        function stepField(field, key) {
+            field.contentItem.forceActiveFocus()
+            keyClick(key)
+        }
+        function test_stepKeysMoveHalfMbps() {
             reopen({ bitrateKbps: 20001 })
             var field = bitrateField()
-            field.increase()
+            stepField(field, Qt.Key_Up)
             compare(field.value, 20501)
             compare(field.contentItem.text, "20.501")
             editor.saveProfile()
             tryCompare(editor, "visible", false)
             compare(storage.savedValues.bitrateKbps, 20501)
             reopen({ bitrateKbps: 150000 })
-            field.increase()
+            stepField(field, Qt.Key_Up)
             compare(field.value, 150000)
             compare(field.contentItem.text, "150")
-            field.decrease()
+            stepField(field, Qt.Key_Down)
             compare(field.contentItem.text, "149.5")
         }
         function test_stepAfterReopenSavesSteppedValue() {
@@ -205,7 +210,7 @@ Item {
             var frameRate = findChild(editor, "profileFrameRate")
             frameRate.contentItem.text = "75"
             reopen({})
-            frameRate.increase()
+            stepField(frameRate, Qt.Key_Up)
             compare(frameRate.contentItem.text, "61")
             editor.saveProfile()
             tryCompare(editor, "visible", false)
@@ -385,7 +390,7 @@ Item {
             clickSave()
             compare(storage.saves, 0)
             verify(editor.problem.length > 0, "Save was clicked and rejected the draft")
-            field.increase()
+            stepField(field, Qt.Key_Up)
             compare(field.contentItem.text, "20.5")
             compare(editor.problem, "", "stepping to a valid value is a correction")
             clickSave()

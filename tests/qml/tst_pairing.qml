@@ -76,6 +76,8 @@ Item {
             tryCompare(menu, "opened", true)
             keyClick(Qt.Key_Escape)
             tryCompare(menu, "visible", false)
+            // Qt 6.2 can hide the popup before it finishes restoring key focus.
+            tryCompare(pc.currentItem, "activeFocus", true)
             compare(hosts.pairCount, 0)
             compare(pc.currentIndex, 1)
             keyClick(Qt.Key_Left)

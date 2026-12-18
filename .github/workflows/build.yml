@@ -85,6 +85,19 @@ jobs:
           python3 -c 'import zipfile,json; z=zipfile.ZipFile("/tmp/streamcheck.zip"); assert z.testzip() is None; assert z.namelist()==["report.json","README.txt"]; assert json.loads(z.read("report.json"))["schema"]==1'
 
 
+  # Exercise the oldest supported AppImage Qt before the full packaging job.
+  dashboard-qt62:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Qt Quick Test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qmake6 qt6-declarative-dev-tools qml6-module-qttest \
+            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
+            qml6-module-qtquick-window qml6-module-qtquick-templates qml6-module-qtqml-workerscript qml6-module-qtqml-models
+      - run: bash scripts/test-dashboard.sh qmake6
+
   host-profile-tests:
     runs-on: ubuntu-latest
     steps:

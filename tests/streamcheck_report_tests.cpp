@@ -99,18 +99,31 @@ int main() {
     using Step = ThreePhase::Step;
     assert(!run.active() && !run.start(1));
     run.arm(0);
-    run.focusLost();
+    assert(!run.observeFocus(5, false)); // stream -> menu
+    assert(!run.observeFocus(55, true));
+    assert(!run.observeFocus(500, true)); // menu remains focused
+    assert(run.active());
+    assert(!run.observeFocus(510, false));
+    assert(!run.observeFocus(759, false));
+    assert(run.observeFocus(760, false));
     assert(!run.active() && !run.start(1));
     assert(QString(run.status()).contains("focus"));
     run.arm(0);
     assert(run.start(1));
-    run.focusLost();
+    assert(!run.observeFocus(3, false));
+    assert(!run.observeFocus(100, true)); // restored before timeout
+    assert(!run.observeFocus(300, false));
+    assert(run.running());
+    assert(run.observeFocus(550, false));
     assert(!run.active() && QString(run.status()).contains("focus"));
     run.arm(1);
     assert(run.tick(60001) == Step::Expired && !run.active());
     run.arm(2);
     assert(!run.start(60002));
     const quint32 t = 0xffffe000u;
+    run.arm(0xffffff00u);
+    assert(!run.observeFocus(0xfffffff0u, false));
+    assert(run.observeFocus(234, false)); // SDL tick wrap
     run.arm(t-500);
     assert(run.start(t));
     assert(!run.start(t+500));
@@ -124,7 +137,7 @@ int main() {
         assert(run.tick(now+20000) == (phase==2 ? Step::Finish : Step::Advance));
     }
     assert(!run.active());
-    run.focusLost();
+    assert(!run.observeFocus(0, false));
     assert(QString(run.status()).contains("Saving"));
     run.exportFinished(false);
     assert(QString(run.status()).contains("failed"));

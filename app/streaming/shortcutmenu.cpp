@@ -1230,14 +1230,6 @@ std::string ShortcutMenu::elapsedString() const
     return buf;
 }
 
-void ShortcutMenu::benchmarkFocusLost()
-{
-    if (!m_Run.active()) return;
-    m_Run.focusLost();
-    cancelBenchmark();
-    showTransient("Benchmark canceled: stream lost focus. No ZIP saved.", 12000);
-}
-
 void ShortcutMenu::cancelBenchmark()
 {
     m_Run.cancel();
@@ -1265,6 +1257,14 @@ void ShortcutMenu::tickBenchmark()
     auto* session = Session::get();
     if (!session) { cancelBenchmark(); return; }
     const auto now = SDL_GetTicks();
+    // Check the destination, including when focus leaves the menu itself.
+    const auto focus = SDL_GetKeyboardFocus();
+    const bool owned = focus && (focus == m_Parent || focus == m_Window || focus == m_GraphWindow);
+    if (m_Run.observeFocus(now, owned)) {
+        cancelBenchmark();
+        showTransient("Benchmark canceled: VibeLight lost focus. No ZIP saved.", 12000);
+        return;
+    }
     const auto step = m_Run.tick(now);
     if (step == Step::Wait) return;
     if (step == Step::Expired) {

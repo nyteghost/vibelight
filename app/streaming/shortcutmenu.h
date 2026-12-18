@@ -51,7 +51,6 @@ public:
     bool manualCheckBusy() const { return m_CheckActive || m_CheckExport || m_Run.active(); }
     void benchmarkKey(SDL_Keycode key);
     void cancelBenchmark();
-    void benchmarkFocusLost();
     void refreshAutomaticPage();
     bool needsTick() const { return m_Run.active() || m_TransientUntil != 0 || m_CheckActive || m_CheckExport || m_Revealed || m_HostFilesLoading || m_ScreenshotAt != 0 || m_ScreenshotSaveState != nullptr || m_GraphEnabled; }
 

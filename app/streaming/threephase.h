@@ -16,8 +16,19 @@ public:
     void cancel() {
         if (active()) stop("Canceled");
     }
-    void focusLost() {
-        if (active()) stop("Canceled: lost focus");
+    // SDL may briefly report no keyboard focus between two of our windows.
+    bool observeFocus(quint32 now, bool owned) {
+        if (!active() || owned) {
+            m_focusPending = false;
+            return false;
+        }
+        if (!m_focusPending) {
+            m_focusPending = true;
+            m_focusLostAt = now;
+        }
+        if (now - m_focusLostAt < 250u) return false;
+        stop("Canceled: lost focus");
+        return true;
     }
     void exportFinished(bool saved) {
         if (m_saving) stop(saved ? "ZIP saved" : "ZIP save failed");
@@ -57,6 +68,8 @@ private:
     }
     const char* m_status = "requires local player / saves ZIP";
     bool m_saving = false;
+    bool m_focusPending = false;
+    quint32 m_focusLostAt = 0;
     quint32 m_start = 0;
     int m_index = 0, m_stage = 0;
     bool m_armed = false, m_running = false;

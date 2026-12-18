@@ -7,6 +7,7 @@ from unittest import mock
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -206,6 +207,19 @@ class SetupDepsTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn('Dependency setup failed!', result.stderr)
                 self.assertTrue(previous_output.is_file())
+
+
+class MacLinkTests(unittest.TestCase):
+    def test_avutil_matches_application(self):
+        flag = re.compile(r'-lavutil\.\d+\b')
+        expected = set(flag.findall((ROOT / 'app/app.pro').read_text()))
+        self.assertEqual(len(expected), 1)
+        projects = {p: set(flag.findall(p.read_text())) for p in (ROOT / 'tests').rglob('*.pro')}
+        self.assertTrue(any(projects.values()))
+        for path, linked in projects.items():
+            if linked:
+                with self.subTest(project=path.name):
+                    self.assertEqual(linked, expected)
 
 
 if __name__ == '__main__':

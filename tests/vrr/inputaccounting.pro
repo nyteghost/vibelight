@@ -29,7 +29,7 @@ macx {
     !disable-prebuilts {
         INCLUDEPATH += $$PWD/../../libs/mac/include \
                        $$PWD/../../libs/mac/include/SDL2
-        LIBS += -L$$PWD/../../libs/mac/lib -lavutil.60 -lSDL2
+        LIBS += -L$$PWD/../../libs/mac/lib -lavutil.61 -lSDL2
     } else {
         CONFIG += link_pkgconfig
         PKGCONFIG += libavutil sdl2

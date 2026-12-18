@@ -23,7 +23,7 @@ INCLUDEPATH += $$PWD/../../app \
                $$PWD/../../libs/mac/include \
                $$PWD/../../libs/mac/include/SDL2 \
                $$PWD/../../moonlight-common-c/moonlight-common-c/src
-LIBS += -L$$PWD/../../libs/mac/lib -lSDL2 -lavutil.60 -framework Foundation -framework Metal
+LIBS += -L$$PWD/../../libs/mac/lib -lSDL2 -lavutil.61 -framework Foundation -framework Metal
 QMAKE_RPATHDIR += $$PWD/../../libs/mac/lib
 
 HEADERS += $$PWD/../../app/streaming/video/pyrowave/pyrowavemetalcalibrator.h

@@ -25,7 +25,7 @@ win32:contains(QT_ARCH, x86_64) {
 
 macx:!disable-prebuilts {
     INCLUDEPATH += $$PWD/../../libs/mac/include
-    LIBS += -L$$PWD/../../libs/mac/lib -lavutil.60
+    LIBS += -L$$PWD/../../libs/mac/lib -lavutil.61
 } else:unix {
     CONFIG += link_pkgconfig
     PKGCONFIG += libavutil

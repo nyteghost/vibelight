@@ -3087,7 +3087,7 @@ bool PlVkRenderer::renderMappedImage(pl_renderer renderer, const pl_frame& sourc
             const bool complete = cost.passes > 0 && cost.passes == cost.timed;
             const auto reason = m_NeuralBudget.observe(m_MaxVideoFps,
                 endUs >= startUs ? endUs - startUs : 0, cost.ns / 1000, complete);
-            if (reason != vibelight::NeuralUpscalingBudget::Reason::None) {
+            if (reason != vibelight::NeuralUpscalingBudget::Reason::WithinBudget) {
                 m_NeuralUpscaleFailed = true;
                 SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     "Neural upscaler disabled for renderer: sustained %s budget exceeded; conventional scaling on next frame",

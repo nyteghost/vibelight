@@ -1815,7 +1815,7 @@ bool D3D11VARenderer::renderVideo(AVFrame* frame, uint64_t decodeBoundary)
         // Do not add a GPU wait or pretend missing GPU timing is measured.
         if (m_TinyNeuralBudget.observe(m_DecoderParams.frameRate,
                 endUs >= neuralStartUs ? endUs - neuralStartUs : 0, 0, false) !=
-                vibelight::NeuralUpscalingBudget::Reason::None) {
+                vibelight::NeuralUpscalingBudget::Reason::WithinBudget) {
             m_TinyNeuralDisabled = true;
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "D3D11 neural submission budget exceeded; conventional scaling on next frame");
         }

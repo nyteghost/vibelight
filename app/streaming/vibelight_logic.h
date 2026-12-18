@@ -483,4 +483,97 @@ inline BottleneckVerdict analyzeBottleneck(const BottleneckInputs& in)
     return v;
 }
 
+// One leg of the bottleneck check, as the sequence below sees it.
+struct BottleneckLegResult
+{
+    std::optional<double> mbps;
+    int httpStatus = 0;   // 0 when no HTTP status came back
+};
+
+enum class BottleneckStep { CheckingHost, WorkInternet, HomeToWork, WorkToHome, HomeInternet };
+
+// Host answers that mean "don't test the home end": 403 not allowed, 404 older host without the
+// speed-test routes, 409 a stream is active, 429 another speed test is running.
+inline bool isBottleneckHostRefusal(int status)
+{
+    return status == 403 || status == 404 || status == 409 || status == 429;
+}
+
+struct BottleneckRun
+{
+    BottleneckInputs in;
+    int hostRefusal = 0;           // first refusal status, 0 if none
+    bool measuredNothing = false;  // stopped before any measurement traffic was sent
+    bool stoppedOnBusyHint = false; // the host list said "app running" and the host didn't clear it
+    bool cancelled = false;        // the caller drops the result
+};
+
+// Runs the bottleneck check's legs in order. `legs` provides cancelled(), progress(step),
+// hostPreflight() -> HTTP status, cloudflareDown(), cloudflareUp(), hostDown(), hostUp() and
+// hostInternet(up, down).
+// A tiny host request goes first, so a host that is streaming (409) gets no measurement traffic
+// and neither does the internet. Older hosts answer 404 and still get the work-end legs.
+// hostBusyHint is the host list's "an app is running" flag. It is only a hint (it can be stale and
+// doesn't prove a live stream), so with it set the check goes on only if the host explicitly
+// admits the test (200).
+template <class Legs>
+BottleneckRun runBottleneckLegs(Legs& legs, bool hostBusyHint = false)
+{
+    BottleneckRun run;
+    auto stopped = [&]() { return run.cancelled = legs.cancelled(); };
+    auto refused = [&](int status) {
+        if (run.hostRefusal == 0 && isBottleneckHostRefusal(status)) {
+            run.hostRefusal = status;
+        }
+        return run.hostRefusal != 0;
+    };
+
+    if (stopped()) return run;
+    legs.progress(BottleneckStep::CheckingHost);
+    const int preflight = legs.hostPreflight();
+    if (stopped()) return run;
+    if (preflight == 409) {
+        run.hostRefusal = preflight;
+        run.measuredNothing = true;
+        return run;
+    }
+    if (hostBusyHint && preflight != 200) {
+        refused(preflight);
+        run.stoppedOnBusyHint = true;
+        run.measuredNothing = true;
+        return run;
+    }
+    bool skipHost = refused(preflight);
+
+    legs.progress(BottleneckStep::WorkInternet);
+    run.in.workDown = legs.cloudflareDown().mbps;
+    if (stopped()) return run;
+    run.in.workUp = legs.cloudflareUp().mbps;
+    if (stopped()) return run;
+
+    if (!skipHost) {
+        legs.progress(BottleneckStep::HomeToWork);
+        const BottleneckLegResult leg = legs.hostDown();
+        run.in.homeToWork = leg.mbps;
+        skipHost = refused(leg.httpStatus);
+        if (stopped()) return run;
+    }
+    if (!skipHost) {
+        legs.progress(BottleneckStep::WorkToHome);
+        const BottleneckLegResult leg = legs.hostUp();
+        run.in.workToHome = leg.mbps;
+        skipHost = refused(leg.httpStatus);
+        if (stopped()) return run;
+    }
+    if (!skipHost) {
+        legs.progress(BottleneckStep::HomeInternet);
+        BottleneckLegResult up, down;
+        legs.hostInternet(up, down);
+        run.in.homeUp = up.mbps;
+        run.in.homeDown = down.mbps;
+        refused(up.httpStatus ? up.httpStatus : down.httpStatus);
+    }
+    return run;
+}
+
 } // namespace vibelight

@@ -285,6 +285,54 @@ SpeedLeg SpeedTester::runStreamLeg(const char* name, bool host, bool upload, con
     return leg;
 }
 
+int SpeedTester::hostPreflight(int timeoutMs)
+{
+    if (m_Cancel) {
+        return 0;
+    }
+
+    QElapsedTimer clock;
+    clock.start();
+    QEventLoop loop;
+    QNetworkAccessManager nam;
+    nam.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+    pinHostCertificate(nam, m_ServerCert);
+
+    QNetworkRequest request(hostUrl("/actions/speedtest/down", "bytes=1"));
+    configureHostRequest(request);
+    QNetworkReply* reply = nam.get(request);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+
+    QTimer timer;
+    timer.setInterval(100);
+    QObject::connect(&timer, &QTimer::timeout, &loop, [&]() {
+        if (m_Cancel || clock.elapsed() >= timeoutMs) {
+            loop.quit();
+        }
+    });
+    timer.start();
+    if (!reply->isFinished()) {
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+    }
+
+    const bool finished = reply->isFinished();
+    // Read the status before any abort: a refusal whose headers arrived but whose body stalled
+    // (409 a stream is active) must not turn into "no answer".
+    int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    // A 200 only counts once the requested byte has actually arrived: headers alone (stalled or
+    // empty body) are not a completed admission and must not clear a busy hint.
+    const bool completedOk = finished && reply->error() == QNetworkReply::NoError && reply->readAll().size() >= 1;
+    if (status == 200 && !completedOk) {
+        status = 0;
+    }
+    if (!finished) {
+        reply->abort();
+    }
+    delete reply;
+    qInfo() << "[speedtest] host-preflight http=" << status << (finished ? "" : "(no answer)");
+    return status;
+}
+
 bool SpeedTester::hostInternet(SpeedLeg& up, SpeedLeg& down)
 {
     up = SpeedLeg();

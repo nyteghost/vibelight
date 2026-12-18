@@ -103,6 +103,16 @@ jobs:
           ./mouse_capture_settings_tests
           g++ -std=c++17 -Wall -Wextra -Werror -fPIC -I app tests/streamcheck_report_tests.cpp $(pkg-config --cflags --libs Qt6Core) -o streamcheck_report_tests
           ./streamcheck_report_tests
+      - name: Bottleneck preflight against an offline stub host
+        # Real SpeedTester::hostPreflight over loopback plain HTTP: 409 (also with a stalled body) is
+        # kept, a stalled or empty 200 doesn't count, older hosts get 404, a silent host times out.
+        run: |
+          MOC=$(ls /usr/lib/qt6/libexec/moc /usr/lib/qt6/moc 2>/dev/null | head -n1)
+          test -x "$MOC"
+          "$MOC" app/backend/speedtest.h -o moc_speedtest.cpp
+          g++ -std=c++17 -Wall -Wextra -Werror -fPIC -I app -I app/backend tests/backend/tst_speedtest_preflight.cpp \
+            app/backend/speedtest.cpp moc_speedtest.cpp $(pkg-config --cflags --libs Qt6Network) -o tst_speedtest_preflight
+          ./tst_speedtest_preflight
       - name: Exercise profile editor and app-tile launch
         env:
           QT_QPA_PLATFORM: offscreen

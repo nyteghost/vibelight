@@ -524,11 +524,23 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
     cancelBottleneck();
 
     NvComputer* computer = m_Computers[computerIndex];
-    const QString computerUuid = computer->uuid;
-    const NvAddress address = computer->activeAddress;
-    const uint16_t httpsPort = computer->activeHttpsPort;
-    const QSslCertificate serverCert = computer->serverCert;
-    const bool useTrueUid = !computer->isNvidiaServerSoftware;
+    QString computerUuid;
+    NvAddress address;
+    uint16_t httpsPort;
+    QSslCertificate serverCert;
+    bool useTrueUid;
+    bool hostBusyHint;
+    {
+        // Snapshot on the GUI thread; the worker never touches the NvComputer.
+        QReadLocker lock(&computer->lock);
+        computerUuid = computer->uuid;
+        address = computer->activeAddress;
+        httpsPort = computer->activeHttpsPort;
+        serverCert = computer->serverCert;
+        useTrueUid = !computer->isNvidiaServerSoftware;
+        // Same flag as BusyRole: an app is running, which may or may not mean a live stream.
+        hostBusyHint = computer->currentGameId != 0;
+    }
 
     // Same base URL and unique id that NvHTTP builds.
     QUrl base;
@@ -545,7 +557,7 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
     qInfo() << "[speedtest] bottleneck check started";
 
     const auto modelGuard = std::make_shared<QPointer<ComputerModel>>(this);
-    QThreadPool::globalInstance()->start([modelGuard, tester, computerUuid, generation]() {
+    QThreadPool::globalInstance()->start([modelGuard, tester, computerUuid, generation, hostBusyHint]() {
         // Posts to the GUI thread; the callback drops itself if the model is gone or the run was
         // cancelled/superseded (generation changed).
         auto post = [modelGuard, computerUuid, generation](std::function<void(ComputerModel*)> fn) {
@@ -564,53 +576,59 @@ void ComputerModel::findBottleneckForComputer(int computerIndex)
         };
         auto value = [](const std::optional<double>& v) { return v ? *v : -1.0; };
 
-        vibelight::BottleneckInputs in;
-        QString hostNote;
-        bool skipHost = false;
-        auto checkHost = [&](int status) {
-            QString note;
-            if (status == 404) note = ComputerModel::tr("Update Vibebeam on the host to test the home end.");
-            else if (status == 409) note = ComputerModel::tr("A stream is open on this host. Close it and try again.");
-            else if (status == 403) note = ComputerModel::tr("This host doesn't let this client run the test.");
-            else if (status == 429) note = ComputerModel::tr("Another speed test is running on this host.");
-            if (!note.isEmpty()) {
-                hostNote = note;
-                skipHost = true;
+        // Adapts SpeedTester to the leg sequence in vibelight_logic.h (unit-tested there).
+        struct Legs
+        {
+            SpeedTester& tester;
+            std::function<void(const QString&)> report;
+            static vibelight::BottleneckLegResult result(const SpeedLeg& leg) { return {leg.mbps, leg.httpStatus}; }
+            bool cancelled() const { return tester.isCancelled(); }
+            void progress(vibelight::BottleneckStep step)
+            {
+                switch (step) {
+                case vibelight::BottleneckStep::CheckingHost: report(ComputerModel::tr("Checking the host…")); break;
+                case vibelight::BottleneckStep::WorkInternet: report(ComputerModel::tr("Testing work internet…")); break;
+                case vibelight::BottleneckStep::HomeToWork: report(ComputerModel::tr("Testing home → work…")); break;
+                case vibelight::BottleneckStep::WorkToHome: report(ComputerModel::tr("Testing work → home…")); break;
+                case vibelight::BottleneckStep::HomeInternet: report(ComputerModel::tr("Testing home internet…")); break;
+                }
             }
-        };
+            int hostPreflight() { return tester.hostPreflight(); }
+            vibelight::BottleneckLegResult cloudflareDown() { return result(tester.cloudflareDown()); }
+            vibelight::BottleneckLegResult cloudflareUp() { return result(tester.cloudflareUp()); }
+            vibelight::BottleneckLegResult hostDown() { return result(tester.hostDown()); }
+            vibelight::BottleneckLegResult hostUp() { return result(tester.hostUp()); }
+            void hostInternet(vibelight::BottleneckLegResult& up, vibelight::BottleneckLegResult& down)
+            {
+                SpeedLeg u, d;
+                tester.hostInternet(u, d);
+                up = result(u);
+                down = result(d);
+            }
+        } legs{*tester, progress};
 
         // After cancel() no further leg may start: the generation guard drops the results anyway.
-        if (tester->isCancelled()) return;
-        progress(ComputerModel::tr("Testing work internet…"));
-        in.workDown = tester->cloudflareDown().mbps;
-        if (tester->isCancelled()) return;
-        in.workUp = tester->cloudflareUp().mbps;
-        if (tester->isCancelled()) return;
+        const vibelight::BottleneckRun run = vibelight::runBottleneckLegs(legs, hostBusyHint);
+        if (run.cancelled) return;
+        const vibelight::BottleneckInputs& in = run.in;
 
-        progress(ComputerModel::tr("Testing home → work…"));
-        SpeedLeg leg = tester->hostDown();
-        in.homeToWork = leg.mbps;
-        checkHost(leg.httpStatus);
-
-        if (tester->isCancelled()) return;
-        if (!skipHost) {
-            progress(ComputerModel::tr("Testing work → home…"));
-            leg = tester->hostUp();
-            in.workToHome = leg.mbps;
-            checkHost(leg.httpStatus);
+        QString hostNote;
+        switch (run.hostRefusal) {
+        case 404: hostNote = ComputerModel::tr("Update Vibebeam on the host to test the home end."); break;
+        case 409: hostNote = ComputerModel::tr("A stream is open on this host. Close it and try again."); break;
+        case 403: hostNote = ComputerModel::tr("This host doesn't let this client run the test."); break;
+        case 429: hostNote = ComputerModel::tr("Another speed test is running on this host."); break;
+        default: break;
+        }
+        if (run.stoppedOnBusyHint) {
+            hostNote = ComputerModel::tr("This host shows an app running and didn't confirm it's free. No bandwidth tests ran. "
+                                         "Quit the app on the host, or wait a few seconds for the host list to update, then try again.");
         }
 
-        if (tester->isCancelled()) return;
-        if (!skipHost) {
-            progress(ComputerModel::tr("Testing home internet…"));
-            SpeedLeg up, down;
-            tester->hostInternet(up, down);
-            in.homeUp = up.mbps;
-            in.homeDown = down.mbps;
-            checkHost(up.httpStatus ? up.httpStatus : down.httpStatus);
+        vibelight::BottleneckVerdict verdict = vibelight::analyzeBottleneck(in);
+        if (run.measuredNothing) {
+            verdict.text = "Nothing was measured.";
         }
-
-        const vibelight::BottleneckVerdict verdict = vibelight::analyzeBottleneck(in);
 
         QVariantMap result;
         result["homeToWork"] = value(in.homeToWork);

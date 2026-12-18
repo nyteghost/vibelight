@@ -461,6 +461,47 @@ void ShortcutMenu::buildItems()
     client(PageVibelight, "System key capture",       "K", SdlInputHandler::KeyComboToggleKeyboardGrab, false);
 
     // Tools & session
+    if (Session* session = Session::get(); session && !Session::isSecondaryWindow()) {
+        special(PageTools, "Automatic stream check", "local results and options", KindPage);
+        m_Items.back().target = PageAutomatic;
+        m_PageTitles[PageAutomatic].push_back("Automatic stream check");
+        special(PageAutomatic, "Check each primary stream", session->automaticCheckEnabled() ?
+                "On - 10 s after warm-up" : "Off - click to opt in", KindAutomaticToggle);
+        const auto report = session->latestAutomaticResult();
+        if (report.isEmpty()) {
+            special(PageAutomatic, "No result yet", "Only the latest sample is kept locally", KindInfo);
+        } else {
+            const auto mode = report.value("stream_at_start").toObject();
+            const auto values = report.value("measured").toObject();
+            const auto host = report.value("host").toObject();
+            special(PageAutomatic, report.value("collection_status") == "passed" ?
+                    "Sample collected" : "Inconclusive sample", report.value("created_utc").toString().toStdString(), KindInfo);
+            special(PageAutomatic, QString("%1 x %2 / %3 fps").arg(mode.value("width").toInt())
+                    .arg(mode.value("height").toInt()).arg(mode.value("fps").toInt()).toStdString(),
+                    mode.value("codec").toString().toStdString(), KindInfo);
+            auto metric = [&](const char* key, const char* unit) -> std::string {
+                auto v = values.value(key);
+                return v.isDouble() ? QString::number(v.toDouble(), 'f', 2).toStdString() + unit : "unavailable";
+            };
+            const auto hostSession = host.value("session").toObject();
+            const auto processing = hostSession.value("host_processing_ms");
+            special(PageAutomatic, "Host processing (latest)", processing.isDouble() ?
+                    QString::number(processing.toDouble(), 'f', 2).toStdString() + " ms" : "unavailable", KindInfo);
+            const auto encode = hostSession.value("encode_call_mean_ms");
+            special(PageAutomatic, "Encode call (session mean)", encode.isDouble() ?
+                    QString::number(encode.toDouble(), 'f', 2).toStdString() + " ms" : "unavailable", KindInfo);
+            special(PageAutomatic, "Mean decode", metric("mean_decode_ms", " ms"), KindInfo);
+            special(PageAutomatic, "Latest round trip", metric("latest_rtt_ms", " ms"), KindInfo);
+            special(PageAutomatic, "Network frame drops", metric("network_dropped_frame_percent", "%"), KindInfo);
+            special(PageAutomatic, "Pacing drops", metric("pacer_dropped_frame_percent", "%"), KindInfo);
+            special(PageAutomatic, "Received video", metric("recent_received_video_mbps", " Mbps"), KindInfo);
+            special(PageAutomatic, "Host capture (shared)", host.value("capture").toObject()
+                    .value("path").toString("unavailable").toStdString(), KindInfo);
+            special(PageAutomatic, "Export latest sample", "redacted ZIP", KindAutomaticExport);
+            special(PageAutomatic, "Delete latest sample", "leaves exported files alone", KindAutomaticDelete);
+            m_Items.back().dangerous = true;
+        }
+    }
     special(PageTools, "Test network for bitrate", "20 s of moving gameplay", KindNetworkCheck);
     if (!m_NetworkResult.empty()) special(PageTools, m_NetworkResult, "sample-based advice, not maximum speed", KindInfo);
     if (m_NetworkRecommendation > 0 && !m_CheckActive) {
@@ -927,7 +968,7 @@ void ShortcutMenu::addCategoryRows(bool hasTopColumn)
 int ShortcutMenu::parentPage(int page)
 {
     return page == PageTyping ? PageVibelight :
-           page == PageHostFiles ? PageTools : PageRoot;
+           (page == PageHostFiles || page == PageAutomatic) ? PageTools : PageRoot;
 }
 
 bool ShortcutMenu::currentTypeAsKeys() const
@@ -936,6 +977,14 @@ bool ShortcutMenu::currentTypeAsKeys() const
         return Session::get()->typeAsKeyPresses();
     }
     return QSettings().value("vibelight/typeAsKeyPresses", false).toBool();
+}
+
+void ShortcutMenu::refreshAutomaticPage()
+{
+    if (m_Expanded && m_Page == PageAutomatic) {
+        rebuildItems();
+        goToPage(PageAutomatic);
+    }
 }
 
 void ShortcutMenu::goToPage(int page)
@@ -1713,6 +1762,25 @@ void ShortcutMenu::execute(const Item& itemRef)
     }
     if (item.kind == KindCancelTransfer) {
         if (Session::get()) Session::get()->cancelFileTransfers();
+        return;
+    }
+
+    if (item.kind == KindAutomaticToggle || item.kind == KindAutomaticDelete || item.kind == KindAutomaticExport) {
+        Session* session = Session::get();
+        if (!session || Session::isSecondaryWindow()) return;
+        if (item.kind == KindAutomaticToggle) {
+            session->setAutomaticCheckEnabled(!session->automaticCheckEnabled());
+        } else if (item.kind == KindAutomaticDelete) {
+            session->deleteAutomaticResult();
+        } else {
+            if (manualCheckBusy()) {
+                showTransient("Finish the current check first", 4000);
+                return;
+            }
+            auto report = session->latestAutomaticResult();
+            if (!report.isEmpty()) m_CheckExport = session->exportStreamingCheck(report);
+        }
+        refreshAutomaticPage();
         return;
     }
 

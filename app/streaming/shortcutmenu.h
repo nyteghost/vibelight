@@ -47,6 +47,8 @@ public:
 
     // Call regularly from the event loop; hides transient messages when they expire.
     void tick();
+    bool manualCheckBusy() const { return m_CheckActive || m_CheckExport; }
+    void refreshAutomaticPage();
     bool needsTick() const { return m_TransientUntil != 0 || m_CheckActive || m_CheckExport || m_Revealed || m_HostFilesLoading || m_ScreenshotAt != 0 || m_ScreenshotSaveState != nullptr || m_GraphEnabled; }
 
     // Notifications normally use the shortcuts button's position. Bitrate
@@ -67,6 +69,7 @@ private:
         PageClipboard,
         PageTyping,     // choose how pasted text is typed (reached from Vibelight controls)
         PageHostFiles,
+        PageAutomatic,
         PageCount
     };
 
@@ -99,6 +102,7 @@ private:
         KindPage,       // opens another page of the menu (see Item::target)
         KindBack,       // returns to the root page
         KindInfo,       // non-clickable message (for example a config error)
+        KindAutomaticToggle, KindAutomaticDelete, KindAutomaticExport,
         KindKeepMouseUnlocked // persistent desktop mouse override
     };
 

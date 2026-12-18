@@ -710,6 +710,7 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_DropAudioEndTime(0)
 {
     m_Preferences->setParent(this);
+    m_AutomaticCheck.enable(QSettings().value("vibelight/automaticCheck", false).toBool(), isSecondaryWindow());
 }
 
 Session::~Session()
@@ -3267,19 +3268,35 @@ QJsonObject Session::streamCheckContext() const
             {"ten_bit", bool(m_ActiveVideoFormat & VIDEO_FORMAT_MASK_10BIT)}};
 }
 
-std::shared_ptr<vibelight::CheckExportState> Session::exportStreamingCheck(QJsonObject report)
+std::shared_ptr<vibelight::CheckExportState> Session::exportStreamingCheck(QJsonObject report, bool automatic)
 {
     auto state = std::make_shared<vibelight::CheckExportState>();
     const NvAddress address = m_Computer->activeAddress;
     const uint16_t port = m_Computer->activeHttpsPort;
     const QSslCertificate certificate = m_Computer->serverCert;
     const bool trueUid = !m_Computer->isNvidiaServerSoftware;
-    report["client_version"] = QCoreApplication::applicationVersion();
-    QThread* thread = QThread::create([state, address, port, certificate, trueUid, report]() mutable {
+    if (!report.contains("client_version")) report["client_version"] = QCoreApplication::applicationVersion();
+    QThread* thread = QThread::create([state, address, port, certificate, trueUid, report, automatic]() mutable {
         QString path;
         try {
-            NvHTTP http(address, port, certificate, trueUid);
-            report["host"] = vibelight::sanitizeCheckHost(http.streamingCheck());
+            // A saved automatic sample belongs to its original host, even if
+            // the user later exports it while streaming from a different one.
+            if (!report.contains("host")) {
+                NvHTTP http(address, port, certificate, trueUid);
+                const auto host = http.streamingCheck();
+                report["host"] = automatic ? host : vibelight::sanitizeCheckHost(host);
+            }
+        } catch (...) {
+            report["host"] = QJsonObject{{"status", "unavailable"}};
+        }
+        if (automatic) {
+            const auto bytes = QJsonDocument(vibelight::safeAutomaticReport(report)).toJson(QJsonDocument::Compact);
+            QMutexLocker locker(&state->lock);
+            state->automaticResult = bytes;
+            state->done = true;
+            return;
+        }
+        try {
             const auto json = QJsonDocument(report).toJson(QJsonDocument::Indented);
             const auto instructions = vibelight::checkPrompt() + "\nPrivacy: typed metrics only; raw logs, PC names, addresses, UUIDs and credentials are excluded.\nCapture CPU submission time is not end-to-end latency. Recent receive Mbps is a short rolling average. Network-dropped frames are not a packet-loss measurement. Audio, cursor, restoration and physical latency require confirmation.\n";
             const auto zip = vibelight::diagnosticZip(json.toStdString(), instructions.toStdString());
@@ -3301,6 +3318,76 @@ std::shared_ptr<vibelight::CheckExportState> Session::exportStreamingCheck(QJson
     QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
     thread->start();
     return state;
+}
+
+void Session::setAutomaticCheckEnabled(bool enabled)
+{
+    if (isSecondaryWindow()) return;
+    QSettings().setValue("vibelight/automaticCheck", enabled);
+    m_AutomaticCheck.enable(enabled, false);
+    if (!enabled) m_AutomaticPending.reset();
+}
+
+void Session::deleteAutomaticResult()
+{
+    m_AutomaticPending.reset();
+    QSettings().remove("vibelight/lastAutomaticCheck");
+}
+
+QJsonObject Session::latestAutomaticResult() const
+{
+    const auto bytes = QSettings().value("vibelight/lastAutomaticCheck").toByteArray();
+    if (bytes.size() > 16384) return {};
+    return vibelight::safeAutomaticReport(QJsonDocument::fromJson(bytes).object());
+}
+
+void Session::tickAutomaticCheck(bool stopping)
+{
+    if (!m_AutomaticCheck.enabled()) return;
+    // Only this session can publish its worker's result. A late completion
+    // after cancellation, deletion or teardown has no route to settings.
+    if (m_AutomaticPending) {
+        auto state = m_AutomaticPending;
+        QByteArray bytes;
+        {
+            QMutexLocker locker(&state->lock);
+            if (state->done) bytes = state->automaticResult;
+        }
+        if (stopping || !bytes.isEmpty()) m_AutomaticPending.reset();
+        if (!bytes.isEmpty()) {
+            QSettings().setValue("vibelight/lastAutomaticCheck", bytes);
+            if (!stopping && m_ShortcutMenu) m_ShortcutMenu->refreshAutomaticPage();
+        }
+        return;
+    }
+    if (m_AutomaticCheck.finished()) return;
+    if (stopping) {
+        auto report = m_AutomaticCheck.interrupt();
+        if (!report.isEmpty()) {
+            report["client_version"] = QCoreApplication::applicationVersion();
+            QSettings().setValue("vibelight/lastAutomaticCheck",
+                QJsonDocument(vibelight::safeAutomaticReport(report)).toJson(QJsonDocument::Compact));
+        }
+        return;
+    }
+
+    const auto now = SDL_GetTicks();
+    if (now - m_LastAutomaticPoll < 1000) return;
+    m_LastAutomaticPoll = now;
+    CONNECTION_SNAPSHOT s = {};
+    const bool manual = m_ShortcutMenu && m_ShortcutMenu->manualCheckBusy();
+    const bool available = !manual && getConnectionSnapshot(s);
+    auto report = m_AutomaticCheck.observe(now, available ? streamCheckContext() : QJsonObject{},
+        {s.totalFrames, s.networkDroppedFrames, s.decodedFrames, s.pacerDroppedFrames, s.totalDecodeTimeUs}, manual);
+    if (report.isEmpty()) return;
+    auto measured = report.value("measured").toObject();
+    if (s.rttMs) {
+        measured["latest_rtt_ms"] = double(s.rttMs);
+        measured["latest_rtt_variance_ms"] = double(s.rttVarianceMs);
+    }
+    if (s.videoMbps > 0 && std::isfinite(s.videoMbps)) measured["recent_received_video_mbps"] = s.videoMbps;
+    report["measured"] = measured;
+    m_AutomaticPending = exportStreamingCheck(report, true);
 }
 
 bool Session::getConnectionSnapshot(CONNECTION_SNAPSHOT& snapshot)
@@ -3703,6 +3790,7 @@ void Session::exec()
         if (m_HousekeepingGate.due(SDL_GetTicks())) {
             tickClipboardSync();
             tickAutoBitrate();
+            tickAutomaticCheck();
 
             // Expire short-lived button messages ("Sent: Alt+Tab")
             if (m_ShortcutMenu != nullptr) {
@@ -4274,6 +4362,7 @@ DispatchDeferredCleanup:
     m_InputHandler->raiseAllKeys();
 
     // Destroy the floating shortcut menu before the input handler and stream window go away
+    tickAutomaticCheck(true);
     delete m_ShortcutMenu;
     m_ShortcutMenu = nullptr;
 

@@ -2,6 +2,7 @@
 
 #include <QSemaphore>
 #include "streamcheckreport.h"
+#include "automaticcheck.h"
 #include <QtGlobal>
 #include <QMutex>
 #include <QWaitCondition>
@@ -196,7 +197,11 @@ public:
     bool getConnectionSnapshot(CONNECTION_SNAPSHOT& snapshot);
 
     QJsonObject streamCheckContext() const;
-    std::shared_ptr<vibelight::CheckExportState> exportStreamingCheck(QJsonObject report);
+    std::shared_ptr<vibelight::CheckExportState> exportStreamingCheck(QJsonObject report, bool automatic = false);
+    bool automaticCheckEnabled() const { return m_AutomaticCheck.enabled(); }
+    void setAutomaticCheckEnabled(bool enabled);
+    void deleteAutomaticResult();
+    QJsonObject latestAutomaticResult() const;
 
     // "PC name  |  1920x1080@60  |  HEVC 10-bit", shown in the shortcut menu
     std::string getStreamSummary() const;
@@ -439,6 +444,10 @@ private:
     bool m_ReconnectEligible = false;   // The way this session ended is worth retrying
     SdlInputHandler* m_InputHandler;
     ShortcutMenu* m_ShortcutMenu;
+    vibelight::AutomaticCheck m_AutomaticCheck;
+    std::shared_ptr<vibelight::CheckExportState> m_AutomaticPending;
+    quint32 m_LastAutomaticPoll = 0;
+    void tickAutomaticCheck(bool stopping = false);
     // Shared with the upload worker thread, which may outlive the stream by a little
     struct UploadState {
         QMutex lock;

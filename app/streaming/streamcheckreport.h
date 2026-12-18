@@ -12,6 +12,7 @@ struct CheckExportState {
     QMutex lock;
     bool done = false;
     QString path;
+    QByteArray automaticResult;
 };
 
 inline QJsonObject sanitizeCheckHost(const QJsonObject& source) {

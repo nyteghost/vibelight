@@ -2215,6 +2215,27 @@ the cadence fit. A backward clock jump starts a new history. This diagnostic
 reflects game and host capture timestamp variation. Packet arrival, decoding,
 rendering and the requested stream FPS do not enter its calculation.
 
+### Optional automatic stream check
+
+Open Tools & session → Automatic stream check in the primary desktop stream.
+The switch defaults to off and persists locally. Session housekeeping polls
+the existing cumulative decoder counters at most once per second. After 15
+seconds of warm-up it measures a single 10-second window. Manual checks take
+priority and restart warm-up. Counter resets, mode changes during sampling
+and insufficient observations can yield an inconclusive result. A valid
+sample does not establish that a scene or network meets a performance target.
+
+The worker reads the paired host's existing HTTPS streaming-check resource.
+The host processing snapshot includes more than encoding. Encode-call means
+use the host session's own time window. Capture observations are host-wide.
+Missing host measurements stay unavailable. Frame loss and latest RTT are
+different from packet loss and controller-to-screen latency.
+
+Only the latest automatic summary is kept in local settings. The menu can
+delete it or explicitly export a sanitized ZIP to Downloads/Vibelight/Diagnostics.
+Disabling collection discards pending work without removing saved results.
+No automatic archive, upload, active bandwidth probe or bitrate change occurs.
+
 ## 15. Tests, deployment boundaries, and maintenance
 
 For opt-in Linux bandwidth testing, [moonlight-link-test.py](scripts/moonlight-link-test.py)

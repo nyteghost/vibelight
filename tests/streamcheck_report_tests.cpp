@@ -1,3 +1,4 @@
+#include "streaming/automaticcheck.h"
 #include "streaming/streamcheckreport.h"
 #include <QJsonDocument>
 #include <cassert>
@@ -20,4 +21,76 @@ int main() {
     raw["capture"] = QJsonObject{{"status", "observed"}, {"path", "https://PRIVATE-HOME/secret"}};
     assert(sanitizeCheckHost(raw).value("capture").toObject().value("status") == "unavailable");
     assert(!checkPrompt().contains("192."));
+
+    const QJsonObject mode{{"codec","HEVC"},{"width",1920},{"height",1080},{"fps",60},
+                           {"client_configured_bitrate_kbps",85000},{"secret","PRIVATE"}};
+    auto sample = [&](AutomaticCheck& check, unsigned sec, bool manual=false) {
+        return check.observe(sec * 1000, mode, {60*sec,sec,59*sec,0,59000ull*sec}, manual);
+    };
+    AutomaticCheck check;
+    assert(!check.enabled());
+    check.enable(true, true);
+    assert(!check.enabled()); // Secondary windows never opt themselves in.
+    check.enable(true, false);
+    for (unsigned i=1;i<26;++i) assert(sample(check,i).isEmpty());
+    auto result=sample(check,26);
+    assert(result["collection_status"]=="passed");
+    assert(result["elapsed_ms"].toInt()==10000);
+    assert(result["measured"].toObject()["mean_decode_ms"].toDouble()==1);
+    assert(!QJsonDocument(result).toJson().contains("PRIVATE"));
+    for (unsigned i=27;i<65;++i) assert(sample(check,i).isEmpty());
+    assert(check.finished());
+    AutomaticCheck cancelled;
+    cancelled.enable(true,false);
+    for (unsigned i=1;i<=18;++i) sample(cancelled,i);
+    cancelled.enable(false,false);
+    assert(!cancelled.enabled());
+    for (unsigned i=19;i<55;++i) assert(sample(cancelled,i).isEmpty());
+    AutomaticCheck busy;
+    busy.enable(true,false);
+    for (unsigned i=1;i<=20;++i) sample(busy,i);
+    assert(sample(busy,21,true).isEmpty());
+    for (unsigned i=22;i<47;++i) assert(sample(busy,i).isEmpty());
+    assert(sample(busy,47)["collection_status"]=="passed");
+    AutomaticCheck changed;
+    changed.enable(true,false);
+    for (unsigned i=1;i<=18;++i) sample(changed,i);
+    auto other=mode;
+    other["width"]=1280;
+    assert(changed.observe(19000,other,{1140,0,1100,0,0},false)["collection_status"]=="inconclusive");
+    AutomaticCheck reset;
+    reset.enable(true,false);
+    for(unsigned i=1;i<=17;++i) sample(reset,i);
+    assert(reset.observe(18000,mode,{1,0,1,0,0},false)["collection_status"]=="inconclusive");
+    auto shortRun=AutomaticCheck();
+    shortRun.enable(true,false);
+    sample(shortRun,1);
+    assert(shortRun.interrupt()["collection_status"]=="inconclusive");
+    assert(shortRun.interrupt().isEmpty());
+    result["host"]=raw;
+    result["unexpected"]="SECRET";
+    result["measured"]=QJsonObject{{"latest_rtt_ms","PRIVATE"},{"raw","SECRET"}};
+    const auto clean=QJsonDocument(safeAutomaticReport(result)).toJson();
+    assert(!clean.contains("SECRET") && !clean.contains("PRIVATE"));
+    assert(safeAutomaticReport({}).isEmpty());
+
+    raw["session"]=QJsonObject{{"status","observed"},{"host_processing_ms",4.1},
+        {"stress_session","PRIVATE"},{"encoder","SECRET"},{"encode_call_mean_ms",1.3},
+        {"encode_call_samples",135},{"sent_frames",-1}};
+    result["host"]=raw;
+    const auto saved=safeAutomaticReport(result);
+    const auto session=saved.value("host").toObject().value("session").toObject();
+    assert(session.value("host_processing_ms").toDouble()==4.1);
+    assert(session.value("encode_call_mean_ms").toDouble()==1.3);
+    assert(!session.contains("sent_frames") && !session.contains("stress_session") && !session.contains("encoder"));
+    assert(saved==safeAutomaticReport(saved));
+    assert(!QJsonDocument(saved).toJson().contains("PRIVATE"));
+    AutomaticCheck stopped;
+    stopped.enable(true,false);
+    assert(stopped.interrupt()["collection_status"]=="inconclusive");
+    AutomaticCheck wrapped;
+    wrapped.enable(true,false);
+    for (unsigned i=1; i<26; ++i)
+        assert(wrapped.observe(0xffffe000u+i*1000,mode,{60*i,0,60*i,0,0},false).isEmpty());
+    assert(wrapped.observe(0xffffe000u+26000,mode,{1560,0,1560,0,0},false)["collection_status"]=="passed");
 }

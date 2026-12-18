@@ -330,7 +330,7 @@ private:
                        bool gamescopeMailbox = false, int vrrLatencyMode = 0,
                        bool gamescopeRepaint = false,
                        VrrTimingOptions vrrTimingOptions = {}, bool ultraLowLatencyVrr = false,
-                       bool vrrDisplay = false);
+                       bool vrrDisplay = false, int gpuUpscalingMode = 0);
 
     static
     void clStageStarting(int stage);

@@ -1895,6 +1895,24 @@ SettingsWorkspace {
             spacing: 8
                 Label {
                     width: parent.width
+                    text: qsTr("GPU upscaling (experimental)")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+                AutoResizingComboBox {
+                    objectName: "gpuUpscalingComboBox"
+                    model: [qsTr("Off (default)"), qsTr("Quality"), qsTr("Sharp")]
+                    currentIndex: StreamingPreferences.gpuUpscalingMode
+                    onActivated: StreamingPreferences.gpuUpscalingMode = currentIndex
+                }
+                Label {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    opacity: 0.8
+                    text: qsTr("Applies on the next stream only when SDR video is enlarged. Vulkan/libplacebo uses EWA Lanczos; Windows D3D11 uses experimental luma cubic reconstruction for 8-bit 4:2:0. Other formats and renderers use their normal scaling. May increase GPU load; turn off if frame pacing worsens. Not neural upscaling or frame generation.")
+                }
+                Label {
+                    width: parent.width
                     id: resVDSTitle
                     text: qsTr("Video decoder")
                     font.pointSize: 12

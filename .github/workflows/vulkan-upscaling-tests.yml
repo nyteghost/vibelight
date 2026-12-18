@@ -1,0 +1,49 @@
+name: Vulkan upscaling hook tests
+on:
+  push:
+    paths:
+      - 'tests/vulkan/test_upscaling_hook.c'
+      - 'tests/vulkan/benchmark_luma_hook.c'
+      - 'app/streaming/video/ffmpeg-renderers/plvk.cpp'
+      - '.github/workflows/vulkan-upscaling-tests.yml'
+  pull_request:
+    paths:
+      - 'tests/vulkan/test_upscaling_hook.c'
+      - 'tests/vulkan/benchmark_luma_hook.c'
+      - 'app/streaming/video/ffmpeg-renderers/plvk.cpp'
+      - '.github/workflows/vulkan-upscaling-tests.yml'
+permissions:
+  contents: read
+jobs:
+  pixel-output:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install software Vulkan and libplacebo
+        run: sudo apt-get update && sudo apt-get install -y libplacebo-dev libvulkan-dev mesa-vulkan-drivers pkg-config
+      - name: Build and verify output pixels
+        run: |
+          pkg-config --modversion libplacebo
+          cc -std=c11 -Wall -Wextra -Werror tests/vulkan/test_upscaling_hook.c $(pkg-config --cflags --libs libplacebo) -o test_upscaling_hook
+          # Mesa packages use either lvp_icd.json or lvp_icd.x86_64.json.
+          ls -l /usr/share/vulkan/icd.d/
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -type f -name "lvp_icd*.json" -print -quit)
+          if [ -z "$icd" ]; then echo "Lavapipe ICD missing"; exit 1; fi
+          export VK_DRIVER_FILES="$icd"
+          export VK_ICD_FILENAMES="$icd"
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          echo "Using $icd"
+          ./test_upscaling_hook
+          cc -std=c11 -Wall -Wextra -Werror tests/vulkan/benchmark_luma_hook.c $(pkg-config --cflags --libs libplacebo) -o benchmark_luma_hook
+          ./benchmark_luma_hook
+          # Test only: fetch the exact upstream release asset, not a moving
+          # branch or arbitrary user URL. Verify bytes before GPU execution.
+          model="$(mktemp)"
+          trap 'rm -f "$model"' EXIT
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 --max-filesize 524288 --output "$model" 'https://github.com/igv/FSRCNN-TensorFlow/releases/download/1.1/FSRCNNX_x2_8-0-4-1.glsl'
+          test "$(wc -c < "$model")" -eq 71296
+          printf '%s  %s\n' e800dbc5c1c95185cc82216c597724533ff5f2880179f256eef600f03e8dc2ae "$model" | sha256sum --check --strict
+          grep -Fq 'GNU Lesser General Public' "$model"
+          timeout 120 ./benchmark_luma_hook "$model"

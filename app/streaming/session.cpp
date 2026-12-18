@@ -4042,7 +4042,7 @@ void Session::exec()
             // Early handling of some events
             switch (event.window.event) {
             case SDL_WINDOWEVENT_FOCUS_LOST:
-                if (m_ShortcutMenu) m_ShortcutMenu->cancelBenchmark();
+                if (m_ShortcutMenu) m_ShortcutMenu->benchmarkFocusLost();
                 if (m_Preferences->muteOnFocusLoss && !isSecondaryWindow()) {
                     m_AudioMuted = true;
                 }

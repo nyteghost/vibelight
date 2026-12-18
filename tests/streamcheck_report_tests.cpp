@@ -98,6 +98,14 @@ int main() {
     ThreePhase run;
     using Step = ThreePhase::Step;
     assert(!run.active() && !run.start(1));
+    run.arm(0);
+    run.focusLost();
+    assert(!run.active() && !run.start(1));
+    assert(QString(run.status()).contains("focus"));
+    run.arm(0);
+    assert(run.start(1));
+    run.focusLost();
+    assert(!run.active() && QString(run.status()).contains("focus"));
     run.arm(1);
     assert(run.tick(60001) == Step::Expired && !run.active());
     run.arm(2);
@@ -116,6 +124,12 @@ int main() {
         assert(run.tick(now+20000) == (phase==2 ? Step::Finish : Step::Advance));
     }
     assert(!run.active());
+    run.focusLost();
+    assert(QString(run.status()).contains("Saving"));
+    run.exportFinished(false);
+    assert(QString(run.status()).contains("failed"));
+    run.exportFinished(true); // unrelated later export
+    assert(QString(run.status()).contains("failed"));
     run.arm(10);
     assert(run.start(15));
     assert(run.tick(17000)==Step::Expired);

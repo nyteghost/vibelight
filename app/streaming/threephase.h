@@ -12,14 +12,24 @@ public:
     bool active() const { return m_armed || m_running; }
     bool running() const { return m_running; }
     int index() const { return m_index; }
-    void cancel() { *this = ThreePhase{}; }
-    void arm(quint32 now) { cancel(); m_armed = true; m_start = now; }
+    const char* status() const { return m_status; }
+    void cancel() {
+        if (active()) stop("Canceled");
+    }
+    void focusLost() {
+        if (active()) stop("Canceled: lost focus");
+    }
+    void exportFinished(bool saved) {
+        if (m_saving) stop(saved ? "ZIP saved" : "ZIP save failed");
+    }
+    void arm(quint32 now) { stop("Armed: press Space"); m_armed = true; m_start = now; }
     bool start(quint32 now) {
         if (!m_armed) return false;
-        if (now - m_start >= 60000) { cancel(); return false; }
+        if (now - m_start >= 60000) { stop("Arm expired"); return false; }
         m_start = now;
         m_armed = false;
         m_running = true;
+        m_status = "Recording";
         return true;
     }
     Step tick(quint32 now) {
@@ -27,20 +37,26 @@ public:
         const auto elapsed = now - m_start;
         if (m_armed) {
             if (elapsed < 60000) return Step::Wait;
-            cancel();
+            stop("Arm expired");
             return Step::Expired;
         }
         const quint32 due = 20000u * m_index + (m_stage == 0 ? 5000 : m_stage == 1 ? 15000 : 20000);
         if (elapsed < due) return Step::Wait;
-        if (elapsed - due > 1000) { cancel(); return Step::Expired; }
+        if (elapsed - due > 1000) { stop("Sampling timed out"); return Step::Expired; }
         if (m_stage == 0) { ++m_stage; return Step::Begin; }
         if (m_stage == 1) { ++m_stage; return Step::End; }
-        if (m_index == 2) { cancel(); return Step::Finish; }
+        if (m_index == 2) { stop("Saving ZIP"); m_saving = true; return Step::Finish; }
         ++m_index;
         m_stage = 0;
         return Step::Advance;
     }
 private:
+    void stop(const char* status) {
+        *this = ThreePhase{};
+        m_status = status;
+    }
+    const char* m_status = "requires local player / saves ZIP";
+    bool m_saving = false;
     quint32 m_start = 0;
     int m_index = 0, m_stage = 0;
     bool m_armed = false, m_running = false;

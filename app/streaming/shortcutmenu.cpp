@@ -462,7 +462,7 @@ void ShortcutMenu::buildItems()
 
     // Tools & session
     if (Session* session = Session::get(); session && !Session::isSecondaryWindow()) {
-        special(PageTools, "Arm 3-phase benchmark", "requires local player / saves ZIP", KindBenchmark);
+        special(PageTools, "Arm 3-phase benchmark", m_Run.status(), KindBenchmark);
         special(PageTools, "Automatic stream check", "local results and options", KindPage);
         m_Items.back().target = PageAutomatic;
         m_PageTitles[PageAutomatic].push_back("Automatic stream check");
@@ -1187,6 +1187,7 @@ void ShortcutMenu::tick()
         QString path;
         { QMutexLocker locker(&m_CheckExport->lock); done = m_CheckExport->done; path = m_CheckExport->path; }
         if (done) {
+            m_Run.exportFinished(!path.isEmpty());
             m_CheckExport.reset();
             m_CheckReportPath = path;
             showTransient(path.isEmpty() ? "Couldn't save streaming report. Check Downloads permissions and disk space" :
@@ -1229,6 +1230,14 @@ std::string ShortcutMenu::elapsedString() const
     return buf;
 }
 
+void ShortcutMenu::benchmarkFocusLost()
+{
+    if (!m_Run.active()) return;
+    m_Run.focusLost();
+    cancelBenchmark();
+    showTransient("Benchmark canceled: stream lost focus. No ZIP saved.", 12000);
+}
+
 void ShortcutMenu::cancelBenchmark()
 {
     m_Run.cancel();
@@ -1246,7 +1255,7 @@ void ShortcutMenu::benchmarkKey(SDL_Keycode key)
     } else if (key == SDLK_SPACE && m_Run.start(SDL_GetTicks())) {
         m_RunUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
         m_RunMode = vibelight::automaticMode(Session::get()->streamCheckContext());
-        endTransient();
+        showTransient("Benchmark started. Keep the stream focused for 60 seconds.", 3000);
     }
 }
 
@@ -1872,6 +1881,7 @@ void ShortcutMenu::execute(const Item& itemRef)
     }
 
     if (item.kind == KindBenchmark) {
+        dismiss(true);
         Session* session = Session::get();
         if (!session || Session::isSecondaryWindow() || manualCheckBusy()) {
             showTransient("Finish or cancel the current check first", 4000);
@@ -1883,7 +1893,6 @@ void ShortcutMenu::execute(const Item& itemRef)
             showTransient("Benchmark requires a 1920 x 1080, 60 fps stream", 5000);
             return;
         }
-        dismiss(true);
         m_Run.arm(SDL_GetTicks());
         showTransient("Focus the ready host player and press Space within 60 s. Esc cancels.", 7000);
         return;

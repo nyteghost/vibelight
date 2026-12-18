@@ -93,9 +93,7 @@ public:
         return {};
     }
 
-private:
-    QJsonObject finish(const CheckMetrics& m, quint32 elapsed) {
-        m_done = true;
+    static QJsonObject windowReport(const CheckMetrics& m, quint32 elapsed, const QJsonObject& mode) {
         QJsonObject values;
         if (m.countersValid) {
             values["incoming_frame_rate_including_missing_frames"] = m.observedFps;
@@ -105,10 +103,15 @@ private:
                 values["pacer_dropped_frame_percent"] = m.pacerDropPercent;
             }
         }
-        return {{"kind","automatic_streaming_check"}, {"schema",1}, {"stream_at_start",m_mode},
+        return {{"kind","automatic_streaming_check"}, {"schema",1}, {"stream_at_start",mode},
                 {"created_utc",QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
                 {"elapsed_ms",double(elapsed)}, {"measured",values},
                 {"collection_status",m.sufficientVideo && m.decodeAvailable ? "passed" : "inconclusive"}};
+    }
+private:
+    QJsonObject finish(const CheckMetrics& m, quint32 elapsed) {
+        m_done = true;
+        return windowReport(m, elapsed, m_mode);
     }
     bool m_enabled = false, m_tracking = false, m_sampling = false, m_done = false;
     quint32 m_since = 0, m_last = 0, m_progress = 0;

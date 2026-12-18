@@ -462,6 +462,7 @@ void ShortcutMenu::buildItems()
 
     // Tools & session
     if (Session* session = Session::get(); session && !Session::isSecondaryWindow()) {
+        special(PageTools, "Arm 3-phase benchmark", "requires local player / saves ZIP", KindBenchmark);
         special(PageTools, "Automatic stream check", "local results and options", KindPage);
         m_Items.back().target = PageAutomatic;
         m_PageTitles[PageAutomatic].push_back("Automatic stream check");
@@ -1105,6 +1106,7 @@ void ShortcutMenu::endTransient()
 
 void ShortcutMenu::tick()
 {
+    if (m_Run.active()) tickBenchmark();
     // Allow the decoder to settle before starting a dashboard-requested sample.
     // Secondary windows must not consume the primary stream's request.
     if (!m_DashboardNetworkRequestChecked && !Session::isSecondaryWindow() &&
@@ -1227,9 +1229,94 @@ std::string ShortcutMenu::elapsedString() const
     return buf;
 }
 
+void ShortcutMenu::cancelBenchmark()
+{
+    m_Run.cancel();
+    m_PhaseWorker.reset();
+    m_Phases = {};
+    m_PhaseResult = {};
+}
+
+void ShortcutMenu::benchmarkKey(SDL_Keycode key)
+{
+    if (!m_Run.active()) return;
+    if (key == SDLK_ESCAPE) {
+        cancelBenchmark();
+        showTransient("Benchmark canceled", 2500);
+    } else if (key == SDLK_SPACE && m_Run.start(SDL_GetTicks())) {
+        m_RunUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+        m_RunMode = vibelight::automaticMode(Session::get()->streamCheckContext());
+        endTransient();
+    }
+}
+
+void ShortcutMenu::tickBenchmark()
+{
+    using Step = vibelight::ThreePhase::Step;
+    auto* session = Session::get();
+    if (!session) { cancelBenchmark(); return; }
+    const auto now = SDL_GetTicks();
+    const auto step = m_Run.tick(now);
+    if (step == Step::Wait) return;
+    if (step == Step::Expired) {
+        cancelBenchmark();
+        showTransient("Benchmark timed out. Restart the host player to retry.", 4000);
+        return;
+    }
+    if (step == Step::Begin || step == Step::End) {
+        CONNECTION_SNAPSHOT snap = {};
+        const auto mode = vibelight::automaticMode(session->streamCheckContext());
+        const bool available = session->getConnectionSnapshot(snap) && mode == m_RunMode;
+        const vibelight::CheckCounters counters{snap.totalFrames, snap.networkDroppedFrames,
+            snap.decodedFrames, snap.pacerDroppedFrames, snap.totalDecodeTimeUs};
+        if (step == Step::Begin) {
+            m_PhaseValid = available;
+            m_PhaseStart = now;
+            m_FirstCounters = counters;
+            return;
+        }
+        auto sample = vibelight::phaseSample(m_RunMode, m_PhaseValid && available ? mode : QJsonObject{},
+                                             m_FirstCounters, counters, now - m_PhaseStart);
+        if (available && m_PhaseValid) {
+            auto values = sample.value("measured").toObject();
+            if (snap.rttMs) {
+                values["latest_rtt_ms"] = double(snap.rttMs);
+                values["latest_rtt_variance_ms"] = double(snap.rttVarianceMs);
+            }
+            if (std::isfinite(snap.videoMbps) && snap.videoMbps > 0)
+                values["recent_received_video_mbps"] = snap.videoMbps;
+            sample["measured"] = values;
+        }
+        // Never wait on HTTPS. Keep a client-only fallback if host observations arrive late.
+        sample.remove("host");
+        m_PhaseResult = vibelight::safeAutomaticReport(sample);
+        m_PhaseWorker = session->exportStreamingCheck(sample, true);
+        return;
+    }
+
+    auto worker = std::move(m_PhaseWorker);
+    if (worker) {
+        QMutexLocker locker(&worker->lock);
+        if (worker->done && !worker->automaticResult.isEmpty())
+            m_PhaseResult = QJsonDocument::fromJson(worker->automaticResult).object();
+    }
+    static const char* const names[] = {"idle_desktop", "local_video_1080p60", "synthetic_3d"};
+    m_PhaseResult["phase"] = names[m_Phases.size()];
+    m_PhaseResult["kind"] = "benchmark_window";
+    m_Phases.append(m_PhaseResult);
+    if (step == Step::Finish) {
+        QJsonObject report{{"kind","three_phase_check"}, {"schema",1}, {"started_utc",m_RunUtc},
+            {"phases",m_Phases}, {"host",QJsonObject{{"status","see_individual_windows"}}},
+            {"collection_status","requires_player_record"},
+            {"limitations","Match timestamps and source cadence with the local player record. Phase names describe intended workloads only. Idle may supply few frames. No physical latency estimate."}};
+        m_CheckExport = session->exportStreamingCheck(report);
+        cancelBenchmark();
+    }
+}
+
 void ShortcutMenu::startConnectionCheck(bool networkTest)
 {
-    if (m_CheckActive || m_CheckExport) {
+    if (manualCheckBusy()) {
         showTransient("A streaming check is already running", 4000);
         return;
     }
@@ -1784,7 +1871,25 @@ void ShortcutMenu::execute(const Item& itemRef)
         return;
     }
 
+    if (item.kind == KindBenchmark) {
+        Session* session = Session::get();
+        if (!session || Session::isSecondaryWindow() || manualCheckBusy()) {
+            showTransient("Finish or cancel the current check first", 4000);
+            return;
+        }
+        const auto mode = vibelight::automaticMode(session->streamCheckContext());
+        if (mode.value("width").toInt() != 1920 || mode.value("height").toInt() != 1080 ||
+            mode.value("fps").toInt() != 60) {
+            showTransient("Benchmark requires a 1920 x 1080, 60 fps stream", 5000);
+            return;
+        }
+        dismiss(true);
+        m_Run.arm(SDL_GetTicks());
+        showTransient("Focus the ready host player and press Space within 60 s. Esc cancels.", 7000);
+        return;
+    }
     if (item.kind == KindCheckCancel) {
+        cancelBenchmark();
         m_CheckActive = false;
         showTransient(m_CheckExport ? "Report export is already finishing (host timeout: 5 s)" : "Streaming check sampling canceled", 4000);
         return;

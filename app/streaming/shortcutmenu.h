@@ -5,6 +5,7 @@
 
 #include <QByteArray>
 #include "streamcheckreport.h"
+#include "threephase.h"
 #include <QString>
 #include <QStringList>
 #include <memory>
@@ -47,9 +48,11 @@ public:
 
     // Call regularly from the event loop; hides transient messages when they expire.
     void tick();
-    bool manualCheckBusy() const { return m_CheckActive || m_CheckExport; }
+    bool manualCheckBusy() const { return m_CheckActive || m_CheckExport || m_Run.active(); }
+    void benchmarkKey(SDL_Keycode key);
+    void cancelBenchmark();
     void refreshAutomaticPage();
-    bool needsTick() const { return m_TransientUntil != 0 || m_CheckActive || m_CheckExport || m_Revealed || m_HostFilesLoading || m_ScreenshotAt != 0 || m_ScreenshotSaveState != nullptr || m_GraphEnabled; }
+    bool needsTick() const { return m_Run.active() || m_TransientUntil != 0 || m_CheckActive || m_CheckExport || m_Revealed || m_HostFilesLoading || m_ScreenshotAt != 0 || m_ScreenshotSaveState != nullptr || m_GraphEnabled; }
 
     // Notifications normally use the shortcuts button's position. Bitrate
     // notifications can instead be anchored to the stream window.
@@ -102,7 +105,7 @@ private:
         KindPage,       // opens another page of the menu (see Item::target)
         KindBack,       // returns to the root page
         KindInfo,       // non-clickable message (for example a config error)
-        KindAutomaticToggle, KindAutomaticDelete, KindAutomaticExport,
+        KindBenchmark, KindAutomaticToggle, KindAutomaticDelete, KindAutomaticExport,
         KindKeepMouseUnlocked // persistent desktop mouse override
     };
 
@@ -240,6 +243,16 @@ private:
     // Stream timer shown next to the button label
     unsigned int m_StartTicks;
     int m_LastTimerSecond;
+
+    void tickBenchmark();
+    vibelight::ThreePhase m_Run;
+    QJsonObject m_RunMode, m_PhaseResult;
+    QJsonArray m_Phases;
+    QString m_RunUtc;
+    vibelight::CheckCounters m_FirstCounters{};
+    Uint32 m_PhaseStart = 0;
+    bool m_PhaseValid = false;
+    std::shared_ptr<vibelight::CheckExportState> m_PhaseWorker;
 
     // Connection check state
     std::shared_ptr<vibelight::CheckExportState> m_CheckExport;

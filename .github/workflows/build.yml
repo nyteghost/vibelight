@@ -85,6 +85,24 @@ jobs:
           python3 -c 'import zipfile,json; z=zipfile.ZipFile("/tmp/streamcheck.zip"); assert z.testzip() is None; assert z.namelist()==["report.json","README.txt"]; assert json.loads(z.read("report.json"))["schema"]==1'
 
 
+  benchmark-player:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Run isolated 60-second player with a virtual display
+        working-directory: tools/stream-benchmark
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg xvfb xauth libegl1 libgl1-mesa-dri libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-render-util0
+          python3 -m venv "$RUNNER_TEMP/benchmark-venv"
+          source "$RUNNER_TEMP/benchmark-venv/bin/activate"
+          pip install PySide6==6.8.3
+          python test_player.py
+          export HOME="$RUNNER_TEMP/benchmark-test"
+          mkdir -p "$HOME"
+          LIBGL_ALWAYS_SOFTWARE=1 QSG_RHI_BACKEND=opengl timeout 300 xvfb-run -a python -u test_display.py
+
   # Exercise the oldest supported AppImage Qt before the full packaging job.
   dashboard-qt62:
     runs-on: ubuntu-22.04

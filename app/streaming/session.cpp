@@ -3303,7 +3303,8 @@ std::shared_ptr<vibelight::CheckExportState> Session::exportStreamingCheck(QJson
             const auto root = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
             const auto directory = root + "/Vibelight/Diagnostics";
             if (!root.isEmpty() && !zip.empty() && QDir().mkpath(directory)) {
-                const auto name = "Streaming-check-" + QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmss") + "-" + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8) + ".zip";
+                const QString prefix = report.value("kind") == "three_phase_check" ? "Three-phase-" : "Streaming-check-";
+                const auto name = prefix + QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmss") + "-" + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8) + ".zip";
                 QSaveFile file(directory + "/" + name);
                 if (file.open(QIODevice::WriteOnly)) {
                     file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
@@ -4041,6 +4042,7 @@ void Session::exec()
             // Early handling of some events
             switch (event.window.event) {
             case SDL_WINDOWEVENT_FOCUS_LOST:
+                if (m_ShortcutMenu) m_ShortcutMenu->cancelBenchmark();
                 if (m_Preferences->muteOnFocusLoss && !isSecondaryWindow()) {
                     m_AudioMuted = true;
                 }
@@ -4278,6 +4280,8 @@ void Session::exec()
         case SDL_KEYUP:
         case SDL_KEYDOWN:
             presence.runCallbacks();
+            if (m_ShortcutMenu && event.type == SDL_KEYDOWN && !event.key.repeat)
+                m_ShortcutMenu->benchmarkKey(event.key.keysym.sym);
             m_InputHandler->handleKeyEvent(&event.key);
             break;
         case SDL_MOUSEBUTTONDOWN:

@@ -2236,6 +2236,17 @@ delete it or explicitly export a sanitized ZIP to Downloads/Vibelight/Diagnostic
 Disabling collection discards pending work without removing saved results.
 No automatic archive, upload, active bandwidth probe or bitrate change occurs.
 
+### Three-phase Desktop benchmark
+
+A primary 1080p60 session can explicitly arm Tools → Arm 3-phase benchmark.
+The next forwarded Space starts the monotonic client clock and the separately
+started tools/stream-benchmark player. There is no input injection or remote
+workload launcher. Client phase labels describe intended workloads. Match
+the player record before interpreting results. Manual and automatic checks
+yield to an armed run. Each host request uses a separate result object.
+The aggregate ZIP includes no raw host response and no retained key data.
+See tools/stream-benchmark/README.md for timing limits and cancellation.
+
 ## 15. Tests, deployment boundaries, and maintenance
 
 For opt-in Linux bandwidth testing, [moonlight-link-test.py](scripts/moonlight-link-test.py)

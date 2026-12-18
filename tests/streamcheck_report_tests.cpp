@@ -1,3 +1,4 @@
+#include "streaming/threephase.h"
 #include "streaming/automaticcheck.h"
 #include "streaming/streamcheckreport.h"
 #include <QJsonDocument>
@@ -93,4 +94,35 @@ int main() {
     for (unsigned i=1; i<26; ++i)
         assert(wrapped.observe(0xffffe000u+i*1000,mode,{60*i,0,60*i,0,0},false).isEmpty());
     assert(wrapped.observe(0xffffe000u+26000,mode,{1560,0,1560,0,0},false)["collection_status"]=="passed");
+
+    ThreePhase run;
+    using Step = ThreePhase::Step;
+    assert(!run.active() && !run.start(1));
+    run.arm(1);
+    assert(run.tick(60001) == Step::Expired && !run.active());
+    run.arm(2);
+    assert(!run.start(60002));
+    const quint32 t = 0xffffe000u;
+    run.arm(t-500);
+    assert(run.start(t));
+    assert(!run.start(t+500));
+    for (unsigned phase = 0; phase < 3; ++phase) {
+        const auto now = t + 20000 * phase;
+        assert(run.tick(now+4999) == Step::Wait);
+        assert(run.tick(now+5000) == Step::Begin);
+        assert(run.tick(now+6000) == Step::Wait);
+        assert(run.tick(now+15000) == Step::End);
+        assert(run.tick(now+15001) == Step::Wait);
+        assert(run.tick(now+20000) == (phase==2 ? Step::Finish : Step::Advance));
+    }
+    assert(!run.active());
+    run.arm(10);
+    assert(run.start(15));
+    assert(run.tick(17000)==Step::Expired);
+    run.arm(20);
+    run.cancel();
+    assert(!run.start(21));
+    assert(phaseSample(mode,mode,{100,0,100,0,1000},{100,0,100,0,1000},10000)["collection_status"]=="inconclusive");
+    assert(phaseSample(mode,other,{},{600,0,600,0,1000},10000)["collection_status"]=="inconclusive");
+    assert(phaseSample(mode,mode,{},{600,0,600,0,120000},10000)["collection_status"]=="passed");
 }

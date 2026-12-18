@@ -59,6 +59,36 @@ Item {
             }
             return null
         }
+        // Exercise the keys emitted by SdlGamepadKeyNavigation on the real dashboard.
+        function test_controllerSelectsSecondHostAfterMenuCancel() {
+            var pc = stackView.currentItem
+            var hosts = pc.computerModel
+            hosts.setProperty(0, "paired", true)
+            hosts.append({name: "Office", online: true, paired: false, serverSupported: true})
+            pc.forceActiveFocus()
+            pc.currentIndex = 0
+            tryCompare(pc, "count", 2)
+            keyClick(Qt.Key_Right)
+            tryCompare(pc, "currentIndex", 1)
+            tryVerify(function() { return pc.currentItem && pc.currentItem.pcContextMenu })
+            var menu = pc.currentItem.pcContextMenu
+            keyClick(Qt.Key_Menu)
+            tryCompare(menu, "opened", true)
+            keyClick(Qt.Key_Escape)
+            tryCompare(menu, "visible", false)
+            compare(hosts.pairCount, 0)
+            compare(pc.currentIndex, 1)
+            keyClick(Qt.Key_Left)
+            tryCompare(pc, "currentIndex", 0)
+            keyClick(Qt.Key_Right)
+            tryCompare(pc, "currentIndex", 1)
+            keyClick(Qt.Key_Return)
+            tryCompare(pairDialog(pc), "opened", true)
+            compare(hosts.pairCount, 1)
+            compare(hosts.lastPairIndex, 1)
+            compare(hosts.checkCount, 0)
+        }
+
         function openByKeyboard() {
             var pc = stackView.currentItem
             pc.forceActiveFocus()

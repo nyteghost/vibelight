@@ -23,10 +23,6 @@ MenuItem {
     }
 
     Keys.onEscapePressed: {
-        // Qt 6.2 can leave focus in the closed popup after controller Back.
-        var origin = menu.initiator
         menu.close()
-        if (origin && origin.visible && origin.enabled)
-            origin.forceActiveFocus(Qt.BacktabFocusReason)
     }
 }

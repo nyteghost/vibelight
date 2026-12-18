@@ -74,9 +74,11 @@ Item {
             var menu = pc.currentItem.pcContextMenu
             keyClick(Qt.Key_Menu)
             tryCompare(menu, "opened", true)
+            console.log("Menu focus", window.Window.window.activeFocusItem, pc.activeFocus, pc.currentItem.focus)
             keyClick(Qt.Key_Escape)
             tryCompare(menu, "visible", false)
             // Qt 6.2 can hide the popup before it finishes restoring key focus.
+            console.log("After cancel", window.Window.window.activeFocusItem, pc.activeFocus, pc.currentItem.focus, menu.initiator === pc.currentItem)
             tryCompare(pc.currentItem, "activeFocus", true)
             compare(hosts.pairCount, 0)
             compare(pc.currentIndex, 1)

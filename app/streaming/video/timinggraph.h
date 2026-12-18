@@ -192,6 +192,42 @@ inline bool timingGraphInterval(const TimingGraphPoints& points, size_t i, Timin
     return false;
 }
 
+// Summary of the most recent graph window in the current epoch only.
+// Observed intervals are never fabricated across missing display events.
+// This runs on the overlay worker, not the frame delivery path.
+struct FrameTimeSummary {
+    size_t count = 0;
+    uint64_t latestUs = 0, p50Us = 0, p95Us = 0, p99Us = 0, maximumUs = 0;
+};
+inline FrameTimeSummary frameTimeSummary(const TimingGraphPoints& points, TimingGraphLane lane)
+{
+    FrameTimeSummary result;
+    if (points.empty()) return result;
+    std::array<uint64_t, TimingGraphLayout::Frames> intervals{};
+    const size_t first = points.size() > intervals.size() ? points.size() - intervals.size() : 0;
+    for (size_t i = points.size(); i > first;) {
+        --i;
+        const auto& p = points[i];
+        if (p.generation != points.back().generation || p.backend != points.back().backend) break;
+        if (i + 1 < points.size() && points[i + 1].breakBefore) break;
+        if (p.breakBefore) break; // interval ending at epoch boundary is not valid
+        uint64_t us = 0;
+        if (!timingGraphInterval(points, i, lane, us)) continue;
+        if (!result.count) result.latestUs = us;
+        intervals[result.count++] = us;
+    }
+    if (!result.count) return result;
+    std::sort(intervals.begin(), intervals.begin() + result.count);
+    const auto percentile = [&](size_t percent) {
+        return intervals[(result.count * percent + 99) / 100 - 1];
+    };
+    result.p50Us = percentile(50);
+    result.p95Us = percentile(95);
+    result.p99Us = percentile(99);
+    result.maximumUs = intervals[result.count - 1];
+    return result;
+}
+
 // Independent of the 240-frame plot and its visibility. A hitch is one input
 // frame ready beyond its profile tolerance after its cadence slot. Coverage uses that frame's
 // applied buffer. Unknown GPU completion can identify a late lower bound but

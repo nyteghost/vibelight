@@ -22,6 +22,16 @@ Item {
             stackView.clear(StackView.Immediate)
             wait(20)
         }
+        function test_configuredOfflineHostDoesNotRequireLivePairing() {
+            var pc = stackView.currentItem
+            pc.computerModel.setProperty(0, "online", false)
+            pc.computerModel.setProperty(0, "paired", false)
+            pc.computerModel.setProperty(0, "recoveryEligible", true)
+            var button = findChild(pc, "startVibebeamButton")
+            verify(button !== null && button.visible)
+            pc.computerModel.setProperty(0, "recoveryEligible", false)
+            compare(button.visible, false)
+        }
         function test_offlineRecoveryRequiresExplicitConfirmation() {
             var pc = stackView.currentItem
             pc.computerModel.setProperty(0, "online", false)

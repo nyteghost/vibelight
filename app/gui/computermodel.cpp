@@ -28,6 +28,17 @@ QString recoverySettingsKey(const QString& uuid)
     return QStringLiteral("hostRecovery/") + QString::fromLatin1(
         QCryptographicHash::hash(uuid.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
+
+// Caller holds the computer read lock. Offline recovery may only reuse the
+// saved SSH destination, never configure a new one from an unknown pair state.
+bool recoveryEligible(const NvComputer& computer, const QString* requested = nullptr)
+{
+    if (computer.pairState == NvComputer::PS_PAIRED) return true;
+    if (computer.state != NvComputer::CS_OFFLINE || computer.pairState != NvComputer::PS_UNKNOWN ||
+        computer.serverCert.isNull() || computer.uuid.isEmpty()) return false;
+    const auto saved = QSettings().value(recoverySettingsKey(computer.uuid)).toString();
+    return !saved.isEmpty() && (!requested || saved == *requested);
+}
 }
 
 ComputerModel::ComputerModel(QObject* object)
@@ -87,6 +98,8 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
         return computer->name;
     case OnlineRole:
         return computer->state == NvComputer::CS_ONLINE;
+    case RecoveryEligibleRole:
+        return recoveryEligible(*computer);
     case PairedRole:
         return computer->pairState == NvComputer::PS_PAIRED;
     case BusyRole:
@@ -173,6 +186,7 @@ QHash<int, QByteArray> ComputerModel::roleNames() const
 
     names[NameRole] = "name";
     names[OnlineRole] = "online";
+    names[RecoveryEligibleRole] = "recoveryEligible";
     names[PairedRole] = "paired";
     names[BusyRole] = "busy";
     names[WakeableRole] = "wakeable";
@@ -269,7 +283,7 @@ QString ComputerModel::runRecoveryCommand(const QString& uuid, const QString& al
     {
         const auto* computer = m_Computers[index];
         QReadLocker lock(&computer->lock);
-        if (computer->pairState != NvComputer::PS_PAIRED)
+        if (!recoveryEligible(*computer, &alias))
             return tr("Pair this computer before configuring recovery.");
         if (!statusOnly && computer->state == NvComputer::CS_ONLINE && computer->currentGameId != 0)
             return tr("A game is running on this host. End the session before recovering it.");

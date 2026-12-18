@@ -120,7 +120,7 @@ jobs:
         # Vibelight's UI tests use the stubs; the files are listed because tests/qml also
         # holds upstream VRR-client tests written for its console UI and mocks.
         run: |
-          for t in tst_launch tst_host2fa tst_hostprofile tst_settingsworkspace; do
+          for t in tst_launch tst_host2fa tst_hostprofile tst_settingsworkspace tst_pairing tst_bottleneck; do
             /usr/lib/qt6/bin/qmltestrunner -input tests/qml/$t.qml -import tests/qml/stubs
           done
 

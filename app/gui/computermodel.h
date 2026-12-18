@@ -26,7 +26,8 @@ class ComputerModel : public QAbstractListModel
         StatusUnknownRole,
         ServerSupportedRole,
         DetailsRole,
-        ProfileSummaryRole
+        ProfileSummaryRole,
+        RecoveryEligibleRole
     };
 
 public:

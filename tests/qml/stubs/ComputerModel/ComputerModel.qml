@@ -19,6 +19,7 @@ ListModel {
         name: "Home"
         online: true
         paired: true
+        recoveryEligible: true
         serverSupported: true
         statusUnknown: false
         wakeable: false

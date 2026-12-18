@@ -11,6 +11,7 @@
 
 #include <QCoreApplication>
 #include <QTcpServer>
+#include <QTimer>
 #include <QTcpSocket>
 
 #include <cstdio>
@@ -40,6 +41,7 @@ struct StubHost
     QByteArray reply;
     QByteArray lastRequest;
 
+    bool truncate = false;
     explicit StubHost(QByteArray r) : reply(std::move(r))
     {
         server.listen(QHostAddress::LocalHost);
@@ -50,6 +52,7 @@ struct StubHost
                 if (lastRequest.contains("\r\n\r\n") && !reply.isEmpty()) {
                     socket->write(reply);
                     socket->flush();
+                    if (truncate) socket->disconnectFromHost();
                     reply.clear();   // one answer per test
                 }
             });
@@ -118,6 +121,22 @@ static void testSilentHostTimesOut()
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    {
+        StubHost host("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nshort");
+        host.truncate = true;
+        SpeedTester tester(QUrl(QString("http://127.0.0.1:%1").arg(host.server.serverPort())), "test", QSslCertificate());
+        const auto leg = tester.hostDown(1, 1);
+        CHECK_EQ(leg.httpStatus != 200 && !leg.error.isEmpty() && !leg.mbps, true);
+    }
+    {
+        StubHost host{QByteArray()};
+        SpeedTester tester(QUrl(QString("http://127.0.0.1:%1").arg(host.server.serverPort())), "test", QSslCertificate());
+        QTimer::singleShot(120, &tester, &SpeedTester::cancel);
+        SpeedLeg up, down;
+        CHECK_EQ(tester.hostInternet(up, down), false);
+        CHECK_EQ(host.lastRequest.contains("POST /actions/speedtest/cancel"), true);
+        CHECK_EQ(host.lastRequest.toLower().count("x-vibe-test-id:"), 2);
+    }
     testCompleted409();
     testStalled409IsKept();
     testCompleted200();

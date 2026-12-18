@@ -373,7 +373,7 @@ CenteredGridView {
             anchors.rightMargin: 20
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 12
-            visible: !model.online && !model.statusUnknown && model.paired
+            visible: !model.online && !model.statusUnknown && model.recoveryEligible
             focusPolicy: Qt.NoFocus
             text: qsTr("Start host…")
             font.pixelSize: 12
@@ -407,7 +407,7 @@ CenteredGridView {
                 }
                 NavigableMenuItem {
                     text: qsTr("Start / Restart Vibebeam…")
-                    visible: model.paired && !model.statusUnknown
+                    visible: model.recoveryEligible && !model.statusUnknown
                     enabled: !model.online || !model.busy
                     onTriggered: hostRecoveryDialog.prepare(index, model.name)
                 }

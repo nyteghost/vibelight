@@ -1,3 +1,4 @@
+#include <QUuid>
 #include "speedtest.h"
 
 #include "identitymanager.h"
@@ -211,7 +212,10 @@ SpeedLeg SpeedTester::runStreamLeg(const char* name, bool host, bool upload, con
         QObject::connect(reply, &QNetworkReply::finished, reply, [&, reply]() {
             replies.remove(reply);
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            if (status == 200) {
+            if (!stopping && status == 200 && reply->error() != QNetworkReply::NoError) {
+                failed = true;
+                if (firstError.isEmpty()) firstError = reply->errorString();
+            } else if (status == 200) {
                 okSeen = true;
             } else if (status != 0) {
                 if (failedStatus == 0) {
@@ -350,7 +354,10 @@ bool SpeedTester::hostInternet(SpeedLeg& up, SpeedLeg& down)
     nam.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
     pinHostCertificate(nam, m_ServerCert);
 
+    const auto runId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
     QNetworkRequest request(hostUrl("/actions/speedtest/internet"));
+    request.setRawHeader("X-Vibe-Test-Id", runId);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     configureHostRequest(request);
     QNetworkReply* reply = nam.get(request);
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
@@ -385,6 +392,19 @@ bool SpeedTester::hostInternet(SpeedLeg& up, SpeedLeg& down)
         return false;
     };
 
+    if (!finished) {
+        // Best effort for compatible hosts. Never retry a stale cancellation.
+        QNetworkRequest stop(hostUrl("/actions/speedtest/cancel"));
+        configureHostRequest(stop);
+        stop.setRawHeader("X-Vibe-Test-Id", runId);
+        stop.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        QEventLoop wait;
+        auto* cancelReply = nam.post(stop, QByteArray());
+        QObject::connect(cancelReply, &QNetworkReply::finished, &wait, &QEventLoop::quit);
+        QTimer::singleShot(1000, &wait, &QEventLoop::quit);
+        if (!cancelReply->isFinished()) wait.exec(QEventLoop::ExcludeUserInputEvents);
+        if (!cancelReply->isFinished()) cancelReply->abort();
+    }
     if (cancelled) {
         return fail("cancelled");
     }

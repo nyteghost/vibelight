@@ -82,8 +82,13 @@ NavigableDialog {
         }
     }
 
-    contentItem: ColumnLayout {
-        implicitWidth: 440
+    height: Math.min(implicitHeight, Math.max(1, hostWindowHeight - 32))
+    contentItem: ScrollView {
+      id: resultScroll
+      clip: true
+      contentWidth: availableWidth
+      ColumnLayout {
+        width: resultScroll.availableWidth
         spacing: 10
 
         Label { text: bottleneckDialog.hostName; textFormat: Text.PlainText; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
@@ -156,8 +161,40 @@ NavigableDialog {
             wrapMode: Text.Wrap
             Layout.fillWidth: true
         }
+        Label {
+            objectName: "udpOutcome"
+            text: bottleneckDialog.speeds ? bottleneckDialog.speeds.udpStatus : ""
+            visible: text.length > 0
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+        }
+        Repeater {
+            model: bottleneckDialog.speeds ? bottleneckDialog.speeds.udpSamples : []
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("%1 Mbps • %2% loss • %3").arg(modelData.wireMbps)
+                      .arg(modelData.lossPercent.toFixed(2)).arg(modelData.passed ? qsTr("Passed") : qsTr("Failed"))
+            }
+        }
+        RowLayout {
+            visible: bottleneckDialog.effectiveCapacity > 0
+            Label { text: qsTr("Safety headroom (%)") }
+            SpinBox {
+                from: 10
+                to: 50
+                stepSize: 5
+                value: bottleneckDialog.headroomPercent
+                onValueModified: {
+                    bottleneckDialog.headroomPercent = value
+                    bottleneckDialog.saveMessage = ""
+                }
+            }
+        }
         Button {
-            visible: bottleneckDialog.speeds !== null && bottleneckDialog.speeds.suggestedMbps > 0
+            objectName: "applyEstimate"
+            visible: bottleneckDialog.recommendation > 0
             text: qsTr("Use provisional estimate for this PC")
             onClicked: bottleneckDialog.useForThisPc()
         }
@@ -179,6 +216,7 @@ NavigableDialog {
         }
     }
 
+    }
     footer: DialogButtonBox {
         Button {
             id: closeButton

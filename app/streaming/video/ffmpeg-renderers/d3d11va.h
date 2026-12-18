@@ -8,6 +8,9 @@
 #include "d3d11presentpolicy.h"
 #include "ivrrframepresenter.h"
 #include "renderer.h"
+#include "streaming/video/upscalingpolicy.h"
+
+class TinyLumaVideoProcessor;
 
 #include <d3d11_4.h>
 #include <d3dkmthk.h>
@@ -301,6 +304,11 @@ private:
     Microsoft::WRL::ComPtr<ID3D11PixelShader> m_UpscalingShader;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> m_UpscalingArrayShader;
     bool m_UpscalingActive = false;
+    std::unique_ptr<TinyLumaVideoProcessor> m_TinyNeural;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> m_TinyNeuralPixel[2];
+    bool m_TinyNeuralDisabled = false;
+    bool m_TinyNeuralActive = false;
+    vibelight::NeuralUpscalingBudget m_TinyNeuralBudget;
 
     // Only valid if !m_BindDecoderOutputTextures
     Microsoft::WRL::ComPtr<ID3D11Texture2D> m_VideoTexture;

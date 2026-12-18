@@ -1,0 +1,39 @@
+name: D3D11 neural prototype tests
+on:
+  push:
+    paths:
+      - 'app/streaming/video/ffmpeg-renderers/tinylumamodel.h'
+      - 'app/streaming/video/ffmpeg-renderers/d3d11tinyneuralsr.h'
+      - 'app/streaming/video/ffmpeg-renderers/d3d11tinylumavideo.h'
+      - 'app/streaming/video/ffmpeg-renderers/d3d11tinyneuralpresent.h'
+      - 'app/streaming/video/ffmpeg-renderers/d3d11va.cpp'
+      - 'tests/d3d11/test_tiny_neural.cpp'
+      - 'scripts/train_tiny_luma_model.js'
+      - '.github/workflows/d3d11-neural-tests.yml'
+  pull_request:
+    paths:
+      - 'app/streaming/video/ffmpeg-renderers/tinylumamodel.h'
+      - 'app/streaming/video/ffmpeg-renderers/d3d11tinyneuralsr.h'
+      - 'app/streaming/video/ffmpeg-renderers/d3d11tinylumavideo.h'
+      - 'app/streaming/video/ffmpeg-renderers/d3d11tinyneuralpresent.h'
+      - 'app/streaming/video/ffmpeg-renderers/d3d11va.cpp'
+      - 'tests/d3d11/test_tiny_neural.cpp'
+      - 'scripts/train_tiny_luma_model.js'
+      - '.github/workflows/d3d11-neural-tests.yml'
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Compile and compare native D3D11 inference with CPU
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "MSVC unavailable" }
+          $dev = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          $command = 'call "' + $dev + '" -arch=x64 && cl /nologo /std:c++17 /EHsc /DNOMINMAX /Iapp tests\d3d11\test_tiny_neural.cpp /Fe:tiny_neural_test.exe /link d3d11.lib d3dcompiler.lib && tiny_neural_test.exe'
+          cmd.exe /d /c $command
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

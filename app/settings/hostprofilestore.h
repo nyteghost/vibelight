@@ -15,6 +15,18 @@ inline QString hostProfileKey(const QString& uuid) {
     if (uuid.isEmpty() || uuid.size() > 256) return {};
     return QStringLiteral("vibelight/hostProfiles/v1/") + QString::fromLatin1(uuid.toUtf8().toHex());
 }
+// Shared by storage and the profile editor. False when a value is missing, mistyped or out of range.
+inline bool hostProfileFromJson(const QJsonObject& object, HostProfile& profile) {
+    if (!object.value("adaptiveBitrate").isBool()) return false;
+    const auto integer = [&object](const char* name) {
+        const auto value = object.value(QLatin1String(name));
+        return value.isDouble() ? value.toInt(-2) : -2; // -2 is invalid for every field.
+    };
+    const auto optional = [&](const char* name) { return object.contains(QLatin1String(name)) ? integer(name) : -1; };
+    profile = {integer("width"), integer("height"), integer("fps"), integer("bitrateKbps"),
+               object.value("adaptiveBitrate").toBool(), optional("yuv444"), optional("vrrMode")};
+    return profile.valid();
+}
 inline StoredHostProfile readHostProfile(QSettings& settings, const QString& uuid) {
     StoredHostProfile result;
     const auto key = hostProfileKey(uuid);
@@ -25,13 +37,8 @@ inline StoredHostProfile readHostProfile(QSettings& settings, const QString& uui
     const auto document = QJsonDocument::fromJson(bytes);
     if (!document.isObject()) return result;
     const auto object = document.object();
-    if (object.value("version").toInt(-1) != 1 || !object.value("adaptiveBitrate").isBool()) return result;
-    const auto integer = [&object](const char* name) {
-        const auto value = object.value(QLatin1String(name));
-        return value.isDouble() ? value.toInt(-1) : -1;
-    };
-    result.profile = {integer("width"), integer("height"), integer("fps"), integer("bitrateKbps"), object.value("adaptiveBitrate").toBool()};
-    result.valid = result.profile.valid();
+    if (object.value("version").toInt(-1) != 1) return result;
+    result.valid = hostProfileFromJson(object, result.profile);
     return result;
 }
 inline bool writeHostProfile(QSettings& settings, const QString& uuid, const HostProfile& profile, bool enabled) {
@@ -42,6 +49,8 @@ inline bool writeHostProfile(QSettings& settings, const QString& uuid, const Hos
     if (enabled) {
         QJsonObject object{{"version", 1}, {"width", profile.width}, {"height", profile.height},
                            {"fps", profile.fps}, {"bitrateKbps", profile.bitrateKbps}, {"adaptiveBitrate", profile.adaptiveBitrate}};
+        if (profile.yuv444 >= 0) object["yuv444"] = profile.yuv444;
+        if (profile.vrrMode >= 0) object["vrrMode"] = profile.vrrMode;
         settings.setValue(key, QJsonDocument(object).toJson(QJsonDocument::Compact));
     } else {
         settings.remove(key);

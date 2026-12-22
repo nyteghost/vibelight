@@ -31,7 +31,7 @@
 
 **Files:** Modify `app/settings/hostprofile.h`, `app/settings/hostprofilestore.h`. Test `tests/host_profile_tests.cpp`.
 
-**Produces:** `HostProfile::yuv444` (-1, 0, 1) and `HostProfile::vrrMode` (-1, 0, 1, 2), both default -1; `enum class QualityPreset { Gaming, Balanced, Quality }`; `constexpr HostProfile presetProfile(QualityPreset, HostProfile base, int refreshHz)`; `bool hostProfileFromJson(const QJsonObject&, HostProfile&)`; `QJsonObject hostProfileToJson(const HostProfile&)`.
+**Produces:** `HostProfile::yuv444` (-1, 0, 1) and `HostProfile::vrrMode` (-1, 0, 1, 2), both default -1; `enum class QualityPreset { Gaming, Balanced, Quality }`; `constexpr HostProfile presetProfile(QualityPreset, HostProfile base, int refreshHz)`; `bool hostProfileFromJson(const QJsonObject&, HostProfile&)`.
 
 - [ ] Write failing tests: preset values at 0, 60, 75, 120 and 144 Hz; size and adaptive flag kept; old JSON loads as -1/-1 and writes back without new keys; round trip of new values; `"yuv444":2`, `"vrrMode":"1"` and `"vrrMode":1.5` are invalid.
 - [ ] Run the `host_profile_tests` command from `.github/workflows/build.yml`. Expect a compile failure.

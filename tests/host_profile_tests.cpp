@@ -63,5 +63,40 @@ int main(int argc, char** argv) {
     CHECK(vibelight::profileBitrateMbpsText(999) == "0.999");
     CHECK(vibelight::profileBitrateMbpsText(149999) == "149.999");
     CHECK(vibelight::profileBitrateMbpsText(vibelight::MaxProfileBitrateKbps) == "150");
+    // Presets change frame rate, color detail and VRR timing. Everything else stays.
+    using vibelight::QualityPreset;
+    const vibelight::HostProfile base{2560, 1440, 75, 85000, true};
+    for (const auto& [refresh, expected] : {std::pair{0, 60}, {30, 60}, {60, 60}, {75, 75}, {120, 120}, {144, 120}}) {
+        CHECK(vibelight::presetProfile(QualityPreset::Gaming, base, refresh).fps == expected);
+        CHECK(vibelight::presetProfile(QualityPreset::Balanced, base, refresh).fps == 60);
+        CHECK(vibelight::presetProfile(QualityPreset::Quality, base, refresh).fps == 60);
+    }
+    const auto gaming = vibelight::presetProfile(QualityPreset::Gaming, base, 120);
+    const auto balanced = vibelight::presetProfile(QualityPreset::Balanced, base, 120);
+    const auto quality = vibelight::presetProfile(QualityPreset::Quality, base, 120);
+    CHECK(gaming.yuv444 == 0 && gaming.vrrMode == 2);
+    CHECK(balanced.yuv444 == 0 && balanced.vrrMode == 1);
+    CHECK(quality.yuv444 == 1 && quality.vrrMode == 0);
+    CHECK(quality.width == 2560 && quality.height == 1440 && quality.bitrateKbps == 85000 && quality.adaptiveBitrate);
+
+    // A profile saved before these settings existed inherits them, and saving it again adds nothing.
+    const QByteArray old("{\"adaptiveBitrate\":true,\"bitrateKbps\":20000,\"fps\":60,\"height\":1080,\"version\":1,\"width\":1920}");
+    settings.setValue(vibelight::hostProfileKey(hostA), old);
+    auto loaded = vibelight::readHostProfile(settings, hostA);
+    CHECK(loaded.valid && loaded.profile.yuv444 == -1 && loaded.profile.vrrMode == -1);
+    CHECK(vibelight::writeHostProfile(settings, hostA, loaded.profile, true));
+    CHECK(settings.value(vibelight::hostProfileKey(hostA)).toByteArray() == old);
+
+    for (const auto& preset : {gaming, balanced, quality}) {
+        CHECK(vibelight::writeHostProfile(settings, hostA, preset, true));
+        loaded = vibelight::readHostProfile(settings, hostA);
+        CHECK(loaded.valid && loaded.profile.yuv444 == preset.yuv444 && loaded.profile.vrrMode == preset.vrrMode);
+    }
+    for (const QByteArray& extra : {QByteArray("\"yuv444\":2"), QByteArray("\"yuv444\":true"),
+            QByteArray("\"vrrMode\":3"), QByteArray("\"vrrMode\":\"1\""), QByteArray("\"vrrMode\":1.5"), QByteArray("\"vrrMode\":null")}) {
+        settings.setValue(vibelight::hostProfileKey(hostA), QByteArray(old).replace("}", "," + extra + "}"));
+        loaded = vibelight::readHostProfile(settings, hostA);
+        CHECK(loaded.exists && !loaded.valid);
+    }
     std::puts("All host-profile persistence tests passed");
 }

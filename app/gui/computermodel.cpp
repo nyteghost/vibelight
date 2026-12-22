@@ -615,6 +615,9 @@ QVariantMap ComputerModel::profileForComputer(int computerIndex) const
     return {{"uuid", computer->uuid}, {"name", computer->name}, {"enabled", stored.valid},
             {"invalid", stored.exists && !stored.valid}, {"width", profile.width}, {"height", profile.height},
             {"fps", profile.fps}, {"bitrateKbps", profile.bitrateKbps}, {"adaptiveBitrate", profile.adaptiveBitrate},
+            {"yuv444", profile.yuv444}, {"vrrMode", profile.vrrMode},
+            {"bitrateLocked", settings.value("vibelight/bitrateLocked", false).toBool() ||
+                settings.value("vibelight/hostBitrateLock/" + computer->uuid.toUtf8().toHex(), false).toBool()},
             {"monitor", settings.value("vibelight/monitor/" + computer->uuid).toString()}};
 }
 
@@ -626,13 +629,8 @@ QString ComputerModel::saveProfileForComputer(QString uuid, QVariantMap values, 
         if (computer->uuid == uuid) { known = true; break; }
     }
     if (!known || vibelight::hostProfileKey(uuid).isEmpty()) return tr("This PC is no longer available. Reopen its profile.");
-    const auto object = QJsonObject::fromVariantMap(values);
-    const auto integer = [&object](const char* key) {
-        const auto value = object.value(QLatin1String(key));
-        return value.isDouble() ? value.toInt(-1) : -1;
-    };
-    const vibelight::HostProfile profile{integer("width"), integer("height"), integer("fps"), integer("bitrateKbps"), object.value("adaptiveBitrate").toBool()};
-    if (enabled && (!profile.valid() || !object.value("adaptiveBitrate").isBool())) return tr("Enter valid profile values before saving.");
+    vibelight::HostProfile profile;
+    if (!vibelight::hostProfileFromJson(QJsonObject::fromVariantMap(values), profile) && enabled) return tr("Enter valid profile values before saving.");
     QSettings settings;
     if (!vibelight::writeHostProfile(settings, uuid, profile, enabled)) return tr("The profile could not be saved. Check local settings storage and try again.");
     for (int row = 0; row < m_Computers.count(); ++row) {

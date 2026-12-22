@@ -271,6 +271,8 @@ public:
 
     // Return the available presets and any saved custom rate.
     Q_INVOKABLE QVariantList getFpsChoices(const QVariantList& refreshRates, bool belowRefresh = false) const;
+    // Gaming, Balanced, Quality for a stream of this size, as host profile values.
+    Q_INVOKABLE QVariantList qualityPresets(int width, int height, int refreshHz) const;
     Q_INVOKABLE bool isMaximumFpsPreset(int selectedFps, int refreshHz) const;
     int resolvePresetFps(int selectedFps, int refreshHz) const;
     Q_INVOKABLE int fpsAfterVrrToggle(int refreshHz, bool enabled) const;

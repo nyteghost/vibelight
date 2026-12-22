@@ -20,6 +20,7 @@
 
 #include <QtDebug>
 
+#include <algorithm>
 #include <vector>
 
 #define SER_STREAMSETTINGS "streamsettings"
@@ -507,6 +508,8 @@ StreamingPreferences* StreamingPreferences::forHost(const QString& uuid) const
         snapshot->fps = stored.profile.fps;
         snapshot->bitrateKbps = stored.profile.bitrateKbps;
         snapshot->autoAdjustBitrate = false; // A profile bitrate is an explicit ceiling.
+        if (stored.profile.yuv444 >= 0) snapshot->enableYUV444 = stored.profile.yuv444 == 1;
+        if (stored.profile.vrrMode >= 0) snapshot->applyVrrPreset(stored.profile.vrrMode);
     }
     return snapshot;
 }
@@ -669,6 +672,23 @@ QVariantList StreamingPreferences::getFpsChoices(const QVariantList& refreshRate
             return choice.kind == VrrFpsChoiceKind::Custom;
         })) {
         result.append(QVariantMap{{"video_fps", QString::number(fps)}, {"is_custom", true}, {"kind", "custom"}});
+    }
+    return result;
+}
+
+QVariantList StreamingPreferences::qualityPresets(int width, int height, int refreshHz) const
+{
+    using vibelight::QualityPreset;
+    QVariantList result;
+    for (const auto preset : {QualityPreset::Gaming, QualityPreset::Balanced, QualityPreset::Quality}) {
+        const auto profile = vibelight::presetProfile(preset, {width, height}, refreshHz);
+        const bool yuv444 = profile.yuv444 == 1;
+        const int kbps = videoCodecConfig == VCC_FORCE_PYROWAVE ?
+            getDefaultPyroWaveBitrate(width, height, profile.fps, yuv444, enableHdr) :
+            getDefaultBitrate(width, height, profile.fps, yuv444);
+        result.append(QVariantMap{{"fps", profile.fps},
+            {"bitrateKbps", std::clamp(kbps, vibelight::MinProfileBitrateKbps, vibelight::MaxProfileBitrateKbps)},
+            {"yuv444", profile.yuv444}, {"vrrMode", profile.vrrMode}});
     }
     return result;
 }

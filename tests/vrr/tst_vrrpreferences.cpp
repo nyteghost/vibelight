@@ -2,6 +2,8 @@
 #include "cli/commandlineparser.h"
 #include "settings/streamingpreferences.h"
 #include <QSettings>
+#include <memory>
+#include "settings/hostprofilestore.h"
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -231,6 +233,74 @@ private slots:
         QSettings().remove("vrrlatencymode");
         prefs->reload();
         QCOMPARE(prefs->vrrTargetHundredths(), 9950);
+    }
+    void hostProfileColorAndTimingStayInItsSessions()
+    {
+        const VrrTimingOptions tuned{3000, 9800, 90, 700};
+        saveTimingOptions(StreamingPreferences::VLM_SMOOTH, tuned);
+        auto& global = *StreamingPreferences::get();
+        global.reload();
+        QVERIFY(!global.enableYUV444);
+        vibelight::HostProfile profile{1920, 1080, 60, 40000, false};
+
+        QSettings settings;
+        QVERIFY(vibelight::writeHostProfile(settings, "inherits", profile, true));
+        std::unique_ptr<StreamingPreferences> session(global.forHost("inherits"));
+        QVERIFY(!session->enableYUV444);
+        QCOMPARE(session->vrrLatencyMode, global.vrrLatencyMode);
+        QCOMPARE(session->vrrBufferPerMille(), global.vrrBufferPerMille());
+        QCOMPARE(session->vrrTargetHundredths(), global.vrrTargetHundredths());
+        QCOMPARE(session->vrrBufferPerMille(), tuned.bufferPerMille);
+
+        profile.yuv444 = 1;
+        profile.vrrMode = StreamingPreferences::VLM_LOW_LATENCY;
+        QVERIFY(vibelight::writeHostProfile(settings, "overrides", profile, true));
+        session.reset(global.forHost("overrides"));
+        QVERIFY(session->enableYUV444);
+        const auto expected = VrrTimingOptions::preset(StreamingPreferences::VLM_LOW_LATENCY);
+        QCOMPARE(session->vrrLatencyMode, int(StreamingPreferences::VLM_LOW_LATENCY));
+        QCOMPARE(session->vrrBufferPerMille(), expected.bufferPerMille);
+        QCOMPARE(session->vrrTargetHundredths(), expected.targetHundredths);
+        QCOMPARE(session->vrrHistorySeconds(), expected.historySeconds);
+
+        // Reconnects copy the running session. Global settings never change.
+        std::unique_ptr<StreamingPreferences> reconnect(session->cloneForSession());
+        QVERIFY(reconnect->enableYUV444);
+        QCOMPARE(reconnect->vrrBufferPerMille(), expected.bufferPerMille);
+        QVERIFY(!global.enableYUV444);
+        QCOMPARE(global.vrrBufferPerMille(), tuned.bufferPerMille);
+
+        // A profile can also turn full color off for one PC.
+        global.enableYUV444 = true;
+        profile.yuv444 = 0;
+        QVERIFY(vibelight::writeHostProfile(settings, "overrides", profile, true));
+        session.reset(global.forHost("overrides"));
+        QVERIFY(!session->enableYUV444);
+        QVERIFY(global.enableYUV444);
+        global.enableYUV444 = false;
+    }
+    void qualityPresetsUseTheDefaultBitrates()
+    {
+        auto& prefs = *StreamingPreferences::get();
+        prefs.reload();
+        const auto check = [&](int width, int height, int refresh, int index, int fps, int kbps, int yuv444, int vrrMode) {
+            const auto preset = prefs.qualityPresets(width, height, refresh).value(index).toMap();
+            QCOMPARE(preset.value("fps").toInt(), fps);
+            QCOMPARE(preset.value("bitrateKbps").toInt(), kbps);
+            QCOMPARE(preset.value("yuv444").toInt(), yuv444);
+            QCOMPARE(preset.value("vrrMode").toInt(), vrrMode);
+        };
+        QCOMPARE(prefs.qualityPresets(1920, 1080, 120).size(), 3);
+        check(1920, 1080, 120, 0, 120, 28000, 0, 2);
+        check(1920, 1080, 120, 1, 60, 20000, 0, 1);
+        check(1920, 1080, 120, 2, 60, 40000, 1, 0);
+        // 4K full color would be 160 Mbps, more than a profile can hold.
+        check(3840, 2160, 60, 2, 60, vibelight::MaxProfileBitrateKbps, 1, 0);
+        // PyroWave needs its own, much higher rates.
+        prefs.videoCodecConfig = StreamingPreferences::VCC_FORCE_PYROWAVE;
+        const int wave = StreamingPreferences::getDefaultPyroWaveBitrate(1280, 720, 60, false, prefs.enableHdr);
+        check(1280, 720, 60, 1, 60, std::min(wave, vibelight::MaxProfileBitrateKbps), 0, 1);
+        prefs.videoCodecConfig = StreamingPreferences::VCC_AUTO;
     }
     void customRoundTripAndPresetReset()
     {

@@ -4,7 +4,7 @@
 
 **Goal:** Gaming, Balanced and Quality presets in the per-PC Streaming profile window, covering frame rate, bitrate, color detail and VRR timing.
 
-**Architecture:** `HostProfile` gains two optional values where -1 means "same as global". Pure functions in the settings headers hold the preset values and JSON handling. `ComputerModel` hands the dialog a list of presets for the current size, and the dialog fills its fields and highlights whichever preset matches.
+**Architecture:** `HostProfile` gains two optional values where -1 means "same as global". Pure functions in the settings headers hold the preset values and JSON handling. `StreamingPreferences` hands the dialog a list of presets for the current size, and the dialog fills its fields and highlights whichever preset matches.
 
 **Tech Stack:** C++17, Qt 6 Core, QML (Qt Quick Controls 2), existing test programs.
 
@@ -39,9 +39,9 @@
 
 ### Task 2: Apply to new streams and expose to the window
 
-**Files:** Modify `app/settings/streamingpreferences.cpp` (`forHost`), `app/gui/computermodel.{h,cpp}`. Test `tests/vrr/tst_vrrpreferences.cpp`.
+**Files:** Modify `app/settings/streamingpreferences.{h,cpp}`, `app/gui/computermodel.{h,cpp}`. Test `tests/vrr/tst_vrrpreferences.cpp`.
 
-**Consumes:** Task 1. **Produces:** `profileForComputer` map gains `yuv444`, `vrrMode`, `bitrateLocked`; `Q_INVOKABLE QVariantList ComputerModel::qualityPresets(int width, int height, int refreshHz) const` returning maps with `fps`, `bitrateKbps`, `yuv444`, `vrrMode` in the order Gaming, Balanced, Quality.
+**Consumes:** Task 1. **Produces:** `profileForComputer` map gains `yuv444`, `vrrMode`, `bitrateLocked`; `Q_INVOKABLE QVariantList StreamingPreferences::qualityPresets(int width, int height, int refreshHz) const` returning maps with `fps`, `bitrateKbps`, `yuv444`, `vrrMode` in the order Gaming, Balanced, Quality.
 
 - [ ] Write a failing test: a profile with 4:4:4 and mode 2 changes the session snapshot but not the global object; -1 keeps global color and hand-tuned VRR timing.
 - [ ] Run `tests/vrr/preferences.pro`. Expect the new test to fail.

@@ -40,7 +40,7 @@ inline QJsonObject safeAutomaticReport(const QJsonObject& input)
         host["session"] = observed;
     }
     const auto version = input.value("client_version").toString();
-    return {{"kind", "automatic_streaming_check"}, {"schema", 1},
+    QJsonObject out{{"kind", "automatic_streaming_check"}, {"schema", 1},
             {"client_version", QRegularExpression("^[A-Za-z0-9.+_-]{1,96}$").match(version).hasMatch() ? version : QString()},
             {"created_utc", QDateTime::fromString(input.value("created_utc").toString(), Qt::ISODate).toUTC().toString(Qt::ISODate)},
             {"stream_at_start", automaticMode(input.value("stream_at_start").toObject())},
@@ -48,6 +48,9 @@ inline QJsonObject safeAutomaticReport(const QJsonObject& input)
             {"collection_status", input.value("collection_status") == "passed" ? "passed" : "inconclusive"},
             {"measured", measured}, {"host", host},
             {"limitations", "Sample validity only. Host capture is shared. Frame drops are not packet loss. RTT is not input latency."}};
+    const auto commit = input.value("client_commit").toString();
+    if (QRegularExpression("^[0-9a-fA-F]{7,40}$").match(commit).hasMatch()) out["client_commit"] = commit;
+    return out;
 }
 
 // One instance per Session. Times are monotonic milliseconds, counters cumulative.

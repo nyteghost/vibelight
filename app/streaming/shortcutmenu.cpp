@@ -1187,10 +1187,12 @@ void ShortcutMenu::tick()
         QString path;
         { QMutexLocker locker(&m_CheckExport->lock); done = m_CheckExport->done; path = m_CheckExport->path; }
         if (done) {
+            const bool partial = m_Run.savingPartial();
             m_Run.exportFinished(!path.isEmpty());
             m_CheckExport.reset();
             m_CheckReportPath = path;
             showTransient(path.isEmpty() ? "Couldn't save streaming report. Check Downloads permissions and disk space" :
+                          partial ? "Benchmark stopped early. Partial report saved. Restart the host player, then arm again" :
                           "Report saved. Tools > Open diagnostic reports; Copy troubleshooting prompt", 12000);
         }
     }
@@ -1261,15 +1263,20 @@ void ShortcutMenu::tickBenchmark()
     const auto focus = SDL_GetKeyboardFocus();
     const bool owned = focus && (focus == m_Parent || focus == m_Window || focus == m_GraphWindow);
     if (m_Run.observeFocus(now, owned)) {
-        cancelBenchmark();
-        showTransient("Benchmark canceled: VibeLight lost focus. No ZIP saved.", 12000);
+        saveBenchmark("lost_focus");
+        showTransient("Benchmark stopped: another window took focus. Saving a partial ZIP. Restart the host player, then arm again.", 12000);
         return;
     }
     const auto step = m_Run.tick(now);
     if (step == Step::Wait) return;
     if (step == Step::Expired) {
         cancelBenchmark();
-        showTransient("Benchmark timed out. Restart the host player to retry.", 4000);
+        showTransient("Benchmark not started: Space was not pressed within 60 s. Arm again when the host player is ready.", 8000);
+        return;
+    }
+    if (step == Step::Interrupted) {
+        saveBenchmark("sampling_timed_out");
+        showTransient("Benchmark stopped: VibeLight stalled for over a second. Saving a partial ZIP. Restart the host player, then arm again.", 12000);
         return;
     }
     if (step == Step::Begin || step == Step::End) {
@@ -1300,10 +1307,19 @@ void ShortcutMenu::tickBenchmark()
         sample.remove("host");
         m_PhaseResult = vibelight::safeAutomaticReport(sample);
         m_PhaseWorker = session->exportStreamingCheck(sample, true);
+        // Gone again before the next measured window opens 10 seconds from now.
+        showTransient("Benchmark: phase " + std::to_string(m_Phases.size() + 1) + " of 3 measured", 3000);
         return;
     }
 
+    finishBenchmarkPhase();
+    if (step == Step::Finish) saveBenchmark(nullptr);
+}
+
+void ShortcutMenu::finishBenchmarkPhase()
+{
     auto worker = std::move(m_PhaseWorker);
+    if (m_PhaseResult.isEmpty()) return;
     if (worker) {
         QMutexLocker locker(&worker->lock);
         if (worker->done && !worker->automaticResult.isEmpty())
@@ -1313,14 +1329,15 @@ void ShortcutMenu::tickBenchmark()
     m_PhaseResult["phase"] = names[m_Phases.size()];
     m_PhaseResult["kind"] = "benchmark_window";
     m_Phases.append(m_PhaseResult);
-    if (step == Step::Finish) {
-        QJsonObject report{{"kind","three_phase_check"}, {"schema",1}, {"started_utc",m_RunUtc},
-            {"phases",m_Phases}, {"host",QJsonObject{{"status","see_individual_windows"}}},
-            {"collection_status","requires_player_record"},
-            {"limitations","Match timestamps and source cadence with the local player record. Phase names describe intended workloads only. Idle may supply few frames. No physical latency estimate."}};
-        m_CheckExport = session->exportStreamingCheck(report);
-        cancelBenchmark();
-    }
+    m_PhaseResult = {};
+}
+
+void ShortcutMenu::saveBenchmark(const char* stoppedReason)
+{
+    finishBenchmarkPhase(); // keep a window that was measured but not yet filed
+    m_CheckExport = Session::get()->exportStreamingCheck(
+        vibelight::threePhaseReport(m_RunUtc, m_Phases, stoppedReason));
+    cancelBenchmark();
 }
 
 void ShortcutMenu::startConnectionCheck(bool networkTest)

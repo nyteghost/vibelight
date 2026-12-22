@@ -99,29 +99,30 @@ int main() {
     using Step = ThreePhase::Step;
     assert(!run.active() && !run.start(1));
     run.arm(0);
-    assert(!run.observeFocus(5, false)); // stream -> menu
-    assert(!run.observeFocus(55, true));
-    assert(!run.observeFocus(500, true)); // menu remains focused
+    // Nothing is recorded while armed, so reading instructions elsewhere is harmless.
+    assert(!run.observeFocus(5, false));
+    assert(!run.observeFocus(5000, false));
     assert(run.active());
-    assert(!run.observeFocus(510, false));
-    assert(!run.observeFocus(759, false));
-    assert(run.observeFocus(760, false));
-    assert(!run.active() && !run.start(1));
-    assert(QString(run.status()).contains("focus"));
-    run.arm(0);
-    assert(run.start(1));
-    assert(!run.observeFocus(3, false));
-    assert(!run.observeFocus(100, true)); // restored before timeout
-    assert(!run.observeFocus(300, false));
+    assert(run.start(5001));
+    assert(!run.observeFocus(5002, false)); // stream -> menu, a fresh grace period
+    assert(!run.observeFocus(5100, true));
+    assert(!run.observeFocus(9000, true)); // menu remains focused
+    assert(!run.observeFocus(9010, false));
+    assert(!run.observeFocus(9259, false));
     assert(run.running());
-    assert(run.observeFocus(550, false));
-    assert(!run.active() && QString(run.status()).contains("focus"));
+    assert(run.observeFocus(9260, false));
+    assert(!run.active() && QString(run.status()).contains("lost focus"));
+    assert(run.savingPartial());
+    run.exportFinished(true); // the reason stays visible after the save
+    assert(QString(run.status()).contains("partial") && QString(run.status()).contains("lost focus"));
+    assert(!run.savingPartial());
     run.arm(1);
     assert(run.tick(60001) == Step::Expired && !run.active());
     run.arm(2);
     assert(!run.start(60002));
     const quint32 t = 0xffffe000u;
     run.arm(0xffffff00u);
+    assert(run.start(0xffffff01u));
     assert(!run.observeFocus(0xfffffff0u, false));
     assert(run.observeFocus(234, false)); // SDL tick wrap
     run.arm(t-500);
@@ -145,11 +146,28 @@ int main() {
     assert(QString(run.status()).contains("failed"));
     run.arm(10);
     assert(run.start(15));
-    assert(run.tick(17000)==Step::Expired);
+    assert(run.tick(17000)==Step::Interrupted);
+    run.exportFinished(false);
+    assert(QString(run.status()).contains("failed"));
     run.arm(20);
     run.cancel();
     assert(!run.start(21));
     assert(phaseSample(mode,mode,{100,0,100,0,1000},{100,0,100,0,1000},10000)["collection_status"]=="inconclusive");
     assert(phaseSample(mode,other,{},{600,0,600,0,1000},10000)["collection_status"]=="inconclusive");
     assert(phaseSample(mode,mode,{},{600,0,600,0,120000},10000)["collection_status"]=="passed");
+
+    const QJsonArray one{QJsonObject{{"phase","idle_desktop"}}};
+    const auto full = threePhaseReport("2026-12-18T20:45:18.632Z", one, nullptr);
+    assert(full["collection_status"]=="requires_player_record" && !full.contains("stopped_reason"));
+    assert(full.contains("host"));
+    const auto partial = threePhaseReport("2026-12-18T20:45:18.632Z", one, "lost_focus");
+    assert(partial["collection_status"]=="inconclusive" && partial["stopped_reason"]=="lost_focus");
+    assert(partial["phases"].toArray().size()==1);
+    assert(!partial.contains("host")); // the exporter asks the host for its version
+
+    auto versioned = result;
+    versioned["client_commit"] = "fab3baf";
+    assert(safeAutomaticReport(versioned)["client_commit"]=="fab3baf");
+    versioned["client_commit"] = "PRIVATE-HOME";
+    assert(!safeAutomaticReport(versioned).contains("client_commit"));
 }

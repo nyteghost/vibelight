@@ -245,6 +245,8 @@ private:
     int m_LastTimerSecond;
 
     void tickBenchmark();
+    void finishBenchmarkPhase();
+    void saveBenchmark(const char* stoppedReason);
     vibelight::ThreePhase m_Run;
     QJsonObject m_RunMode, m_PhaseResult;
     QJsonArray m_Phases;

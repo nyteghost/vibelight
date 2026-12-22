@@ -99,6 +99,7 @@ jobs:
           source "$RUNNER_TEMP/benchmark-venv/bin/activate"
           pip install PySide6==6.8.3
           python test_player.py
+          python test_compare.py
           export HOME="$RUNNER_TEMP/benchmark-test"
           mkdir -p "$HOME"
           LIBGL_ALWAYS_SOFTWARE=1 QSG_RHI_BACKEND=opengl timeout 300 xvfb-run -a python -u test_display.py

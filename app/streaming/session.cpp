@@ -3275,7 +3275,12 @@ std::shared_ptr<vibelight::CheckExportState> Session::exportStreamingCheck(QJson
     const uint16_t port = m_Computer->activeHttpsPort;
     const QSslCertificate certificate = m_Computer->serverCert;
     const bool trueUid = !m_Computer->isNvidiaServerSoftware;
-    if (!report.contains("client_version")) report["client_version"] = QCoreApplication::applicationVersion();
+    if (!report.contains("client_version")) {
+        report["client_version"] = QCoreApplication::applicationVersion();
+#ifdef BUILD_COMMIT
+        report["client_commit"] = BUILD_COMMIT; // betas share one version number
+#endif
+    }
     QThread* thread = QThread::create([state, address, port, certificate, trueUid, report, automatic]() mutable {
         QString path;
         try {

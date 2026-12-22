@@ -2245,6 +2245,10 @@ workload launcher. Client phase labels describe intended workloads. Match
 the player record before interpreting results. Manual and automatic checks
 yield to an armed run. Each host request uses a separate result object.
 The aggregate ZIP includes no raw host response and no retained key data.
+Focus matters only while recording. A run that loses focus or stalls saves the
+windows it measured as an inconclusive partial ZIP with stopped_reason.
+Reports carry client_commit because betas share one version number.
+tools/stream-benchmark/compare.py pairs a client ZIP with the player record.
 See tools/stream-benchmark/README.md for timing limits and cancellation.
 
 ## 15. Tests, deployment boundaries, and maintenance

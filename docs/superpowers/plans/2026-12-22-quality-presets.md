@@ -33,9 +33,9 @@
 
 **Produces:** `HostProfile::yuv444` (-1, 0, 1) and `HostProfile::vrrMode` (-1, 0, 1, 2), both default -1; `enum class QualityPreset { Gaming, Balanced, Quality }`; `constexpr HostProfile presetProfile(QualityPreset, HostProfile base, int refreshHz)`; `bool hostProfileFromJson(const QJsonObject&, HostProfile&)`.
 
-- [ ] Write failing tests: preset values at 0, 60, 75, 120 and 144 Hz; size and adaptive flag kept; old JSON loads as -1/-1 and writes back without new keys; round trip of new values; `"yuv444":2`, `"vrrMode":"1"` and `"vrrMode":1.5` are invalid.
-- [ ] Run the `host_profile_tests` command from `.github/workflows/build.yml`. Expect a compile failure.
-- [ ] Implement. Re-run. Expect `All host-profile persistence tests passed`. Commit.
+- [x] Write failing tests: preset values at 0, 60, 75, 120 and 144 Hz; size and adaptive flag kept; old JSON loads as -1/-1 and writes back without new keys; round trip of new values; `"yuv444":2`, `"vrrMode":"1"` and `"vrrMode":1.5` are invalid.
+- [x] Run the `host_profile_tests` command from `.github/workflows/build.yml`. Expect a compile failure.
+- [x] Implement. Re-run. Expect `All host-profile persistence tests passed`. Commit.
 
 ### Task 2: Apply to new streams and expose to the window
 
@@ -43,9 +43,9 @@
 
 **Consumes:** Task 1. **Produces:** `profileForComputer` map gains `yuv444`, `vrrMode`, `bitrateLocked`; `Q_INVOKABLE QVariantList StreamingPreferences::qualityPresets(int width, int height, int refreshHz) const` returning maps with `fps`, `bitrateKbps`, `yuv444`, `vrrMode` in the order Gaming, Balanced, Quality.
 
-- [ ] Write a failing test: a profile with 4:4:4 and mode 2 changes the session snapshot but not the global object; -1 keeps global color and hand-tuned VRR timing.
-- [ ] Run `tests/vrr/preferences.pro`. Expect the new test to fail.
-- [ ] Implement with `applyVrrPreset` on the snapshot. `saveProfileForComputer` uses `hostProfileFromJson`. Re-run. Expect all pass. Commit.
+- [x] Write a failing test: a profile with 4:4:4 and mode 2 changes the session snapshot but not the global object; -1 keeps global color and hand-tuned VRR timing.
+- [x] Run `tests/vrr/preferences.pro`. Expect the new test to fail.
+- [x] Implement with `applyVrrPreset` on the snapshot. `saveProfileForComputer` uses `hostProfileFromJson`. Re-run. Expect all pass. Commit.
 
 ### Task 3: The window
 
@@ -53,9 +53,9 @@
 
 **Consumes:** `qualityPresets`, the new map keys.
 
-- [ ] Write failing tests: choosing each preset fills the fields and enables the profile; matching values highlight the preset and a manual edit shows Custom; locked bitrate stays; the bitrate change text reads `85 → 20 Mbps`; Cancel saves nothing; an old profile saves -1/-1; bad size text applies nothing and reports it.
-- [ ] Run `bash scripts/test-dashboard.sh qmake6`. Expect the new tests to fail.
-- [ ] Implement, re-run, expect all pass. Commit.
+- [x] Write failing tests: choosing each preset fills the fields and enables the profile; matching values highlight the preset and a manual edit shows Custom; locked bitrate stays; the bitrate change text reads `85 → 20 Mbps`; Cancel saves nothing; an old profile saves -1/-1; bad size text applies nothing and reports it.
+- [x] Run `bash scripts/test-dashboard.sh qmake6`. Expect the new tests to fail.
+- [x] Implement, re-run, expect all pass. Commit.
 
 ### Task 4: Verification
 

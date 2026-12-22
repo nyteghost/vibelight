@@ -6,6 +6,32 @@ review resolution, FPS, bitrate ceiling and live adaptive bitrate, then Save.
 Cancel discards the draft. Disable the checkbox and Save to return that host to
 global defaults.
 
+## Presets
+
+**Gaming**, **Balanced** and **Quality** fill in the profile. Nothing is saved
+until Save, and every value can still be changed by hand.
+
+| Preset | Frame rate | Color detail | VRR timing |
+|---|---|---|---|
+| Gaming | fastest display, 60 to 120 | Standard | Low Latency |
+| Balanced | 60 | Standard | Balanced |
+| Quality | 60 | Full (4:4:4) | Smooth |
+
+The bitrate is VibeLight's usual default for that mode, at most 150 Mbps, and the
+editor shows the change. A locked bitrate is left alone. Resolution, HDR, codec,
+audio, monitor and adaptive bitrate never change. These are starting points, not
+measured optima.
+
+The preset name is not stored. The editor names a preset only while the values
+match it, so Gaming saved with a 120 Hz display attached shows as Custom when only
+a 60 Hz display is connected.
+
+Color detail and VRR timing can be set to **Same as global settings**, which is
+what profiles saved by older versions use. Older betas can read a profile with the
+new values, but drop them if they save it.
+
+## Storage
+
 This first version stores one quality profile per discovered host identity on
 this client. Renaming a computer or changing its address does not change the
 profile key. It does not sync settings between clients or write configuration to
@@ -24,9 +50,9 @@ existing secondary-window monitor isolation and host capability checks remain.
   quality snapshot. Saving a profile does not modify a live session.
 - Explicit command-line preferences take precedence: the CLI quality path does
   not load the saved GUI host profile. Existing CLI monitor behavior is retained.
-- Codec, HDR, YUV444, decoder, audio, window and input preferences inherit global
-  settings when a new GUI stream is created. Existing capability negotiation,
-  decoder warnings and compatibility fallbacks still apply.
+- Codec, HDR, decoder, audio, window and input preferences inherit global
+  settings when a new GUI stream is created. So do color detail and VRR timing
+  unless the profile sets them. Existing capability negotiation, decoder warnings and compatibility fallbacks still apply.
 - Live adaptive bitrate uses the profile's explicit toggle, requires a compatible
   host, and retains the existing secondary-window and NVIDIA-host exclusions.
   This differs from automatic default-bitrate calculation when global resolution

@@ -32,7 +32,8 @@ All UI work first targets `beta/next-features-20261028`.
 
 - [ ] Test bounded reconnect with temporary host/network outage, explicit
       cancellation, stale session cleanup, and intentional disconnect.
-- [ ] Gaming, Balanced and Quality presets with advanced overrides.
+- [x] Gaming, Balanced and Quality presets with advanced overrides, per PC.
+      Automated checks only; real streams on Windows are untested.
 - [ ] Adaptive FPS/bitrate tuning using real latency and packet-loss telemetry.
 - [ ] Clear session status with latency, codec, FPS, bitrate and warnings.
 - [ ] Compatible host-version checks and explanatory failure messages.

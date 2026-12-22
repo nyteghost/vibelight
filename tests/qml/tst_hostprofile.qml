@@ -23,7 +23,17 @@ Item {
             return failure
         }
     }
-    HostProfileDialog { id: editor; profileModel: storage }
+    // The real values come from StreamingPreferences and are tested in tst_vrrpreferences.
+    QtObject {
+        id: presetValues
+        function qualityPresets(width, height, refreshHz) {
+            var scale = width === 1920 && height === 1080 ? 1 : 2
+            return [{ fps: Math.min(120, refreshHz), bitrateKbps: 28000 * scale, yuv444: 0, vrrMode: 2 },
+                    { fps: 60, bitrateKbps: 20000 * scale, yuv444: 0, vrrMode: 1 },
+                    { fps: 60, bitrateKbps: 40000 * scale, yuv444: 1, vrrMode: 0 }]
+        }
+    }
+    HostProfileDialog { id: editor; profileModel: storage; presetSource: presetValues; refreshHz: 144 }
     TestCase {
         name: "HostProfileEditor"
         when: windowShown
@@ -70,6 +80,127 @@ Item {
             if (field) field.locale = defaultLocale
             editor.close()
             tryCompare(editor, "visible", false)
+        }
+        function item(name) {
+            var found = findChild(editor, name)
+            verify(found !== null, name)
+            return found
+        }
+        function presetButton(name) { // findChild cannot see items made by a Repeater.
+            return item("presetButtons").children[["Gaming", "Balanced", "Quality"].indexOf(name)]
+        }
+        function test_presetFillsProfile_data() {
+            return [
+                { tag: "Gaming", fps: 120, kbps: 28000, yuv444: 0, vrrMode: 2 },
+                { tag: "Balanced", fps: 60, kbps: 20000, yuv444: 0, vrrMode: 1 },
+                { tag: "Quality", fps: 60, kbps: 40000, yuv444: 1, vrrMode: 0 }
+            ]
+        }
+        function test_presetFillsProfile(data) {
+            openAt(1280, 900, { enabled: false, bitrateKbps: 85000 })
+            verify(!presetButton(data.tag).checked)
+            mouseClick(presetButton(data.tag))
+            verify(presetButton(data.tag).checked)
+            compare(editor.currentPreset, ["Gaming", "Balanced", "Quality"].indexOf(data.tag))
+            compare(item("presetBitrateChange").text, "Bitrate: 85 → " + data.kbps / 1000 + " Mbps")
+            compare(storage.saves, 0, "nothing is saved before Save")
+            editor.saveProfile()
+            tryCompare(editor, "visible", false)
+            verify(storage.savedEnabled)
+            compare(storage.savedValues.fps, data.fps)
+            compare(storage.savedValues.bitrateKbps, data.kbps)
+            compare(storage.savedValues.yuv444, data.yuv444)
+            compare(storage.savedValues.vrrMode, data.vrrMode)
+            compare(storage.savedValues.width, 1920)
+            compare(storage.savedValues.height, 1080)
+            compare(storage.savedValues.adaptiveBitrate, true)
+        }
+        function test_presetReplacesTypedDraft() {
+            findChild(editor, "profileFrameRate").contentItem.text = "not a number"
+            bitrateField().contentItem.text = "999"
+            editor.applyPreset(1)
+            editor.saveProfile()
+            compare(storage.savedValues.fps, 60)
+            compare(storage.savedValues.bitrateKbps, 20000)
+        }
+        function test_presetCanBeCancelled() {
+            editor.applyPreset(0)
+            editor.reject()
+            tryCompare(editor, "visible", false)
+            compare(storage.saves, 0)
+            editor.edit(profile())
+            compare(editor.currentPreset, -1)
+            compare(findChild(editor, "profileFrameRate").value, 60)
+        }
+        function test_savedPresetIsRecognisedUntilEdited() {
+            reopen({ fps: 60, bitrateKbps: 40000, yuv444: 1, vrrMode: 0 })
+            compare(editor.currentPreset, 2)
+            compare(item("presetStatus").text, "Preset: Quality")
+            verify(!item("presetBitrateChange").visible)
+            bitrateField().contentItem.text = "41"
+            compare(editor.currentPreset, -1)
+            compare(item("presetStatus").text, "Preset: Custom")
+            verify(!presetButton("Quality").checked)
+            bitrateField().contentItem.text = "40"
+            compare(editor.currentPreset, 2)
+            // The recommended bitrate depends on the size.
+            item("profileWidth").contentItem.text = "2560"
+            compare(editor.currentPreset, -1)
+        }
+        function test_clickingTheActivePresetKeepsItSelected() {
+            openAt(1280, 900, {})
+            mouseClick(presetButton("Gaming"))
+            mouseClick(presetButton("Gaming"))
+            verify(presetButton("Gaming").checked)
+            compare(editor.currentPreset, 0)
+        }
+        function test_lockedBitrateIsKept() {
+            reopen({ bitrateKbps: 85000, bitrateLocked: true })
+            verify(item("presetLocked").visible)
+            editor.applyPreset(0)
+            compare(editor.currentPreset, 0)
+            compare(bitrateField().value, 85000)
+            verify(!item("presetBitrateChange").visible)
+            editor.saveProfile()
+            compare(storage.savedValues.bitrateKbps, 85000)
+            compare(storage.savedValues.fps, 120)
+        }
+        function test_oldProfileKeepsGlobalColorAndTiming() {
+            verify(!item("presetLocked").visible)
+            compare(item("profileColor").currentIndex, 0)
+            compare(item("profileTiming").currentIndex, 0)
+            editor.saveProfile()
+            compare(storage.savedValues.yuv444, -1)
+            compare(storage.savedValues.vrrMode, -1)
+        }
+        function test_colorAndTimingCanBeChosenByHand_data() {
+            return [{ tag: "lowest delay", index: 1, mode: 2 }, { tag: "balanced", index: 2, mode: 1 },
+                    { tag: "smoothest", index: 3, mode: 0 }]
+        }
+        function test_colorAndTimingCanBeChosenByHand(data) {
+            item("profileColor").currentIndex = 2
+            item("profileTiming").currentIndex = data.index
+            editor.saveProfile()
+            compare(storage.savedValues.yuv444, 1)
+            compare(storage.savedValues.vrrMode, data.mode)
+            reopen({ yuv444: 1, vrrMode: data.mode })
+            compare(item("profileTiming").currentIndex, data.index)
+        }
+        function test_presetNeedsAValidSize() {
+            item("profileWidth").contentItem.text = "wide"
+            editor.applyPreset(0)
+            verify(editor.problem.length > 0)
+            compare(findChild(editor, "profileFrameRate").value, 60)
+            compare(item("profileColor").currentIndex, 0)
+            compare(editor.currentPreset, -1)
+        }
+        function test_presetButtonsWorkFromTheKeyboard() {
+            openAt(1280, 900, {})
+            presetButton("Gaming").forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            compare(editor.currentPreset, 0)
+            keyClick(Qt.Key_Tab)
+            verify(presetButton("Balanced").activeFocus)
         }
         function test_cancelDoesNotSave() {
             editor.reject()

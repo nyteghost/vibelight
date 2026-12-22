@@ -788,6 +788,13 @@ CenteredGridView {
         objectName: "hostProfileDialog"
         profileModel: computerModel
         globalBitrateKbps: StreamingPreferences.bitrateKbps
+        presetSource: StreamingPreferences
+        onAboutToShow: {
+            SystemProperties.refreshDisplays()
+            var fastest = 0
+            for (var i = 0, hz; (hz = SystemProperties.getRefreshRate(i)) > 0; i++) fastest = Math.max(fastest, hz)
+            refreshHz = fastest
+        }
     }
 
     NavigableDialog {

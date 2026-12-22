@@ -11,6 +11,27 @@ NavigableDialog {
     property string problem: ""
     // Global video bitrate target from Settings (kbps); 0 when unknown.
     property int globalBitrateKbps: 0
+    // Provides qualityPresets(width, height, refreshHz): Gaming, Balanced, Quality.
+    property var presetSource
+    property int refreshHz: 0
+    property bool bitrateLocked: false
+    property int openedBitrateKbps: 0
+    readonly property var presetNames: [qsTr("Gaming"), qsTr("Balanced"), qsTr("Quality")]
+    readonly property var timingModes: [-1, 2, 1, 0] // Same order as the timing list.
+    readonly property var presets: {
+        var width = editedValue(videoWidth), height = editedValue(videoHeight)
+        return presetSource && width > 0 && height > 0 ? presetSource.qualityPresets(width, height, refreshHz) : []
+    }
+    // Derived, never stored: other features also write the profile and a stored name could go stale.
+    readonly property int currentPreset: {
+        var values = editedValues()
+        for (var i = 0; custom.checked && i < presets.length; i++) {
+            var preset = presets[i]
+            if (values.fps === preset.fps && values.yuv444 === preset.yuv444 && values.vrrMode === preset.vrrMode &&
+                    (bitrateLocked || values.bitrateKbps === preset.bitrateKbps)) return i
+        }
+        return -1
+    }
     readonly property int minBitrateKbps: 500
     readonly property int maxBitrateKbps: 150000 // vibelight::MaxProfileBitrateKbps
     readonly property real hostWindowWidth: Overlay.overlay ? Overlay.overlay.width : (parent ? parent.width : 480)
@@ -35,6 +56,10 @@ NavigableDialog {
         frameRate.value = profile.fps
         bitrate.value = profile.bitrateKbps
         adaptive.checked = profile.adaptiveBitrate
+        color.currentIndex = profile.yuv444 === undefined ? 0 : profile.yuv444 + 1
+        timing.currentIndex = profile.vrrMode === undefined ? 0 : timingModes.indexOf(profile.vrrMode)
+        bitrateLocked = !!profile.bitrateLocked
+        openedBitrateKbps = profile.bitrateKbps
         // Reset uncommitted editor text even if its numeric value did not change, then
         // re-bind it so step buttons and arrow keys keep updating the text Save reads.
         var controls = [videoWidth, videoHeight, frameRate, bitrate]
@@ -77,7 +102,26 @@ NavigableDialog {
 
     function editedValues() {
         return { width: editedValue(videoWidth), height: editedValue(videoHeight),
-            fps: editedValue(frameRate), bitrateKbps: editedValue(bitrate), adaptiveBitrate: adaptive.checked }
+            fps: editedValue(frameRate), bitrateKbps: editedValue(bitrate), adaptiveBitrate: adaptive.checked,
+            yuv444: color.currentIndex - 1, vrrMode: timingModes[timing.currentIndex] }
+    }
+
+    function applyPreset(index) {
+        var preset = presets[index]
+        if (!preset) {
+            problem = qsTr("Enter a valid width and height before choosing a preset.")
+            return
+        }
+        custom.checked = true
+        frameRate.value = preset.fps
+        bindEditorText(frameRate)
+        if (!bitrateLocked) {
+            bitrate.value = preset.bitrateKbps
+            bindEditorText(bitrate)
+        }
+        color.currentIndex = preset.yuv444 + 1
+        timing.currentIndex = timingModes.indexOf(preset.vrrMode)
+        problem = ""
     }
 
     function valuesInRange(values) {
@@ -111,14 +155,47 @@ NavigableDialog {
                 text: qsTr("Save applies to the next new stream launched from the app. Existing streams and reconnects keep their current settings. Other PCs and global defaults are unchanged.")
                 wrapMode: Text.Wrap; Layout.fillWidth: true
             }
+            Label { objectName: "presetStatus"; text: qsTr("Preset: %1").arg(profileDialog.currentPreset < 0 ? qsTr("Custom") : profileDialog.presetNames[profileDialog.currentPreset]); visible: custom.checked }
+            Flow {
+                objectName: "presetButtons"; spacing: 8; Layout.fillWidth: true
+                Repeater {
+                    model: profileDialog.presetNames
+                    Button {
+                        text: modelData
+                        checked: profileDialog.currentPreset === index
+                        Accessible.name: qsTr("%1 preset").arg(text)
+                        onClicked: profileDialog.applyPreset(index)
+                    }
+                }
+            }
+            Label {
+                objectName: "presetBitrateChange"
+                readonly property int edited: profileDialog.editedValue(bitrate)
+                visible: profileDialog.currentPreset >= 0 && edited !== profileDialog.openedBitrateKbps
+                //: Bitrate before and after choosing a preset, in Mbps.
+                text: qsTr("Bitrate: %1 → %2 Mbps").arg(profileDialog.mbpsText(profileDialog.openedBitrateKbps, bitrate.locale))
+                    .arg(profileDialog.mbpsText(edited, bitrate.locale))
+            }
+            Label { objectName: "presetLocked"; visible: profileDialog.bitrateLocked; text: qsTr("Bitrate is locked, so presets leave it unchanged."); wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Label { text: qsTr("Presets are starting points. Quality uses full color for sharper text. Both PCs must support it, and it can be slow if this PC's GPU can't decode 4:4:4."); wrapMode: Text.Wrap; Layout.fillWidth: true }
             GridLayout {
                 columns: scroll.availableWidth >= 360 ? 2 : 1; enabled: custom.checked; Layout.fillWidth: true
                 Label { text: qsTr("Width (pixels)") }
-                SpinBox { id: videoWidth; from: 256; to: 8192; stepSize: 2; editable: true; Layout.fillWidth: true; Accessible.name: qsTr("Profile width") }
+                SpinBox { id: videoWidth; objectName: "profileWidth"; from: 256; to: 8192; stepSize: 2; editable: true; Layout.fillWidth: true; Accessible.name: qsTr("Profile width") }
                 Label { text: qsTr("Height (pixels)") }
                 SpinBox { id: videoHeight; from: 256; to: 8192; stepSize: 2; editable: true; Layout.fillWidth: true; Accessible.name: qsTr("Profile height") }
                 Label { text: qsTr("Frame rate (FPS)") }
                 SpinBox { id: frameRate; objectName: "profileFrameRate"; from: 10; to: 9999; editable: true; Layout.fillWidth: true; Accessible.name: qsTr("Profile frame rate") }
+                Label { text: qsTr("Color detail") }
+                ComboBox {
+                    id: color; objectName: "profileColor"; Layout.fillWidth: true; Accessible.name: qsTr("Color detail")
+                    model: [qsTr("Same as global settings"), qsTr("Standard"), qsTr("Full (4:4:4)")]
+                }
+                Label { text: qsTr("VRR timing") }
+                ComboBox {
+                    id: timing; objectName: "profileTiming"; Layout.fillWidth: true; Accessible.name: qsTr("VRR timing")
+                    model: [qsTr("Same as global settings"), qsTr("Low Latency"), qsTr("Balanced"), qsTr("Smooth")]
+                }
                 Label { objectName: "profileBitrateLabel"; text: qsTr("Bitrate ceiling for this PC (Mbps)") }
                 SpinBox {
                     id: bitrate

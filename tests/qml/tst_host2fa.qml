@@ -122,6 +122,16 @@ Item {
             compare(editor.globalBitrateKbps, 12345)
             StreamingPreferences.bitrateKbps = 20000
         }
+        function test_profileEditorUsesFastestDisplay() {
+            var editor = findChild(stackView.currentItem, "hostProfileDialog")
+            verify(editor.presetSource === StreamingPreferences)
+            editor.edit({ uuid: "test-host", name: "Home", enabled: false, width: 1920, height: 1080, fps: 60,
+                          bitrateKbps: 20000, adaptiveBitrate: true })
+            tryCompare(editor, "visible", true)
+            compare(editor.refreshHz, 120)
+            editor.close()
+            tryCompare(editor, "visible", false)
+        }
         function test_legacyHostKeepsOldLaunchFlow() {
             var pc = stackView.currentItem
             pc.computerModel.supportsPreflight = false

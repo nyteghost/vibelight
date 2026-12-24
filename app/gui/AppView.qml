@@ -12,6 +12,8 @@ CenteredGridView {
     property bool activated
     property bool showHiddenGames
     property bool showGames
+    // Set by the home page: start this app as soon as the page opens.
+    property int launchAppId: 0
 
     id: appGrid
     focus: true
@@ -42,7 +44,19 @@ CenteredGridView {
             currentIndex = 0
         }
 
-        if (!showGames && !showHiddenGames) {
+        if (launchAppId > 0) {
+            var launchIndex = appModel.indexOfApp(launchAppId)
+            launchAppId = 0
+            showGames = true // Do not loop, or start a direct launch app, when the stream ends
+            if (launchIndex >= 0) {
+                currentIndex = launchIndex
+                currentItem.launchOrResumeSelectedApp(true)
+            }
+            else {
+                gameMissingDialog.open()
+            }
+        }
+        else if (!showGames && !showHiddenGames) {
             // Check if there's a direct launch app
             var directLaunchAppIndex = model.getDirectLaunchAppIndex();
             if (directLaunchAppIndex >= 0) {
@@ -397,6 +411,13 @@ CenteredGridView {
         }
 
         onAccepted: quitApp()
+    }
+
+    NavigableMessageDialog {
+        id: gameMissingDialog
+        objectName: "gameMissingDialog"
+        text: qsTr("That game is no longer available on this PC. Choose another one.")
+        standardButtons: Dialog.Ok
     }
 
     NavigableMessageDialog {

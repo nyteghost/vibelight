@@ -93,6 +93,7 @@ Session* AppModel::createSessionForApp(int appIndex)
     // Allocation, failed connections and cancelled launch confirmations do not
     // count as play. This also covers resume, direct launch and quit-then-play.
     connect(session, &Session::connectionStarted, preferences, [preferences, uuid, appId = app.id]() {
+        preferences->rememberUiSelection(uuid, appId);
         preferences->recordUiPlay(uuid, appId);
     });
     return session;

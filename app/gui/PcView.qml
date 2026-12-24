@@ -16,19 +16,23 @@ CenteredGridView {
     focus: true
     activeFocusOnTab: true
     topMargin: 20
+    horizontalMargin: 18 // Lines the cards up with the header
     bottomMargin: 5
     // Fit one complete card on narrower windows while retaining the familiar
     // 350px tile and keyboard/gamepad GridView navigation on larger screens.
     cellWidth: Math.min(350, Math.max(260, width - 20))
-    cellHeight: 344
+    cellHeight: 204
     objectName: qsTr("Computers")
 
     property bool hostAuthPending: false
     property int hostAuthIndex: -1
     property string hostAuthName: ""
     property bool hostAuthShowAll: false
+    property int hostAuthLaunchId: 0
+    property var homePanel: headerItem ? headerItem.homePanel : null
+    readonly property bool hasHomeGame: homePanel !== null && homePanel.hasGame
 
-    function openHostApps(index, name, showAll) {
+    function openHostApps(index, name, showAll, launchAppId) {
         var component = Qt.createComponent("AppView.qml")
         if (component.status !== Component.Ready) {
             errorDialog.text = qsTr("Couldn't open the host's app list: ") + component.errorString()
@@ -37,7 +41,8 @@ CenteredGridView {
             return
         }
         var page = component.createObject(stackView, {
-            "computerIndex": index, "objectName": name, "showHiddenGames": showAll
+            "computerIndex": index, "objectName": name, "showHiddenGames": showAll,
+            "launchAppId": launchAppId || 0
         })
         if (!page) {
             errorDialog.text = qsTr("Couldn't create the host's app list.")
@@ -58,19 +63,66 @@ CenteredGridView {
         hostTwoFactorDialog.close()
     }
 
-    function selectHost(index, name, showAll) {
+    function selectHost(index, name, showAll, launchAppId) {
         if (hostAuthPending) return
         if (!computerModel.supportsHostTwoFactorPreflight(index)) {
             // Legacy hosts retain their existing prompt at actual stream launch.
-            openHostApps(index, name, showAll)
+            openHostApps(index, name, showAll, launchAppId)
             return
         }
         hostAuthPending = true
         hostAuthIndex = index
         hostAuthName = name
         hostAuthShowAll = showAll
+        hostAuthLaunchId = launchAppId || 0
         hostAuthWaitDialog.open()
         computerModel.checkTwoFactorForComputer(index, "")
+    }
+
+    // Opens a PC, waking it first when needed. With an app, that game starts right away.
+    function playOn(uuid, appId, appName) {
+        var index = computerModel.indexOfUuid(uuid)
+        if (index < 0) return
+        var host = computerModel.get(index)
+        if (host.online) {
+            if (host.paired) {
+                selectHost(index, host.name, false, appId)
+            }
+            else {
+                errorDialog.text = qsTr("Pair with %1 again, then try once more.").arg(host.name)
+                errorDialog.helpText = ""
+                errorDialog.open()
+            }
+            return
+        }
+        wakeDialog.start(uuid, appId, appName, host)
+    }
+
+    function removeComputer(index) {
+        if (homePanel) homePanel.release() // Its game list belongs to a PC that may be going away
+        computerModel.deleteComputer(index)
+        Qt.callLater(function() { if (homePanel) homePanel.refresh() })
+    }
+
+    // positionViewAtBeginning() would hide the top margin
+    function scrollToTop() { contentY = originY - topMargin }
+
+    function focusHomeOrToolbar() {
+        if (hasHomeGame) {
+            scrollToTop()
+            homePanel.focusBottom()
+        }
+        else {
+            headerItem.networkTestButton.forceActiveFocus(Qt.TabFocus)
+        }
+    }
+
+    function focusComputers() {
+        if (count === 0) return
+        if (currentIndex < 0) currentIndex = 0
+        forceActiveFocus(Qt.TabFocus)
+        currentItem.forceActiveFocus(Qt.TabFocus)
+        positionViewAtIndex(currentIndex, GridView.Contain)
     }
 
     function twoFactorCheckComplete(index, status, error) {
@@ -81,7 +133,7 @@ CenteredGridView {
             var showAll = hostAuthShowAll
             hostAuthPending = false
             hostAuthIndex = -1
-            openHostApps(index, name, showAll)
+            openHostApps(index, name, showAll, hostAuthLaunchId)
             return
         }
         if (status === 470 || status === 471) {
@@ -114,8 +166,14 @@ CenteredGridView {
         // Setup signals on CM
         ComputerManager.computerAddCompleted.connect(addComplete)
 
+        if (homePanel) homePanel.refresh()
+
+        // Start on Play when there is a game to continue
+        if (currentIndex === -1 && hasHomeGame) {
+            homePanel.focusTop()
+        }
         // Highlight the first item if a gamepad is connected
-        if (currentIndex === -1 && SdlGamepadKeyNavigation.getConnectedGamepads() > 0) {
+        else if (currentIndex === -1 && SdlGamepadKeyNavigation.getConnectedGamepads() > 0) {
             currentIndex = 0
         }
     }
@@ -168,54 +226,69 @@ CenteredGridView {
         return model
     }
 
-    // Home dashboard: the header scrolls with the cards, keeping controller
-    // and keyboard GridView navigation unchanged.
-    header: Item {
+    // The header scrolls with the cards, so GridView keeps its own navigation.
+    header: FocusScope {
+        property alias homePanel: home
+        property alias networkTestButton: networkTestButton
         width: pcGrid.width
-        height: pcGrid.count > 0 ? dashboardHeader.implicitHeight + 36 : 0
+        height: pcGrid.count > 0 ? headerColumn.implicitHeight + 12 : 0
         visible: pcGrid.count > 0
+        // A header that grows pushes itself above the view
+        onHeightChanged: Qt.callLater(pcGrid.scrollToTop)
 
         Column {
-            id: dashboardHeader
-            anchors.left: parent.left
-            anchors.leftMargin: 24
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.topMargin: 22
-            spacing: 8
+            id: headerColumn
+            // The grid's side margins would inset the artwork.
+            x: -pcGrid.leftMargin
+            y: home.hasGame ? -pcGrid.topMargin : 0
+            width: pcGrid.width
+            spacing: 20
 
-            Button {
-                id: networkTestButton
-                objectName: "dashboardNetworkTestButton"
-                text: qsTr("Network test")
-                activeFocusOnTab: true
-                onClicked: {
-                    networkTestDialog.queued = SystemProperties.networkTestQueued()
-                    networkTestDialog.open()
+            HomePanel {
+                id: home
+                width: parent.width
+                height: implicitHeight
+                computerModel: pcGrid.computerModel
+                hostCount: pcGrid.count
+                onPlayRequested: function(uuid, appId, appName) { pcGrid.playOn(uuid, appId, appName) }
+                onGamesRequested: function(uuid) { pcGrid.playOn(uuid, 0, "") }
+                onMoveUp: playUpTarget().forceActiveFocus(Qt.TabFocus)
+                onMoveDown: pcGrid.focusComputers()
+                function playUpTarget() { return nextItemInFocusChain(false) }
+            }
+
+            Item {
+                width: parent.width
+                height: networkTestButton.height
+
+                Label {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 24
+                    anchors.right: networkTestButton.left
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Your computers")
+                    font.pixelSize: 20
+                    font.weight: Font.DemiBold
+                    color: "#E2E8F0"
+                    elide: Text.ElideRight
                 }
-                Keys.onDownPressed: pcGrid.forceActiveFocus()
-            }
-            Label {
-                text: qsTr("YOUR COMPUTERS · %1").arg(pcGrid.count)
-                font.pixelSize: 12
-                font.bold: true
-                font.letterSpacing: 2
-                color: "#818CF8"
-            }
-            Label {
-                text: qsTr("Your streaming workspace")
-                font.pixelSize: 24
-                font.weight: Font.DemiBold
-                color: "#E2E8F0"
-                elide: Text.ElideRight
-                width: parent.width
-            }
-            Label {
-                text: qsTr("Open a host for apps. Profile saves its quality settings; Display chooses its monitor.")
-                font.pixelSize: 13
-                color: "#94A3B8"
-                wrapMode: Text.WordWrap
-                width: parent.width
+                Button {
+                    id: networkTestButton
+                    objectName: "dashboardNetworkTestButton"
+                    anchors.right: parent.right
+                    anchors.rightMargin: 24
+                    text: qsTr("Network test")
+                    activeFocusOnTab: true
+                    onClicked: {
+                        networkTestDialog.queued = SystemProperties.networkTestQueued()
+                        networkTestDialog.open()
+                    }
+                    Keys.onReturnPressed: clicked()
+                    Keys.onEnterPressed: clicked()
+                    Keys.onUpPressed: home.hasGame ? home.focusBottom() : nextItemInFocusChain(false).forceActiveFocus(Qt.TabFocus)
+                    Keys.onDownPressed: pcGrid.focusComputers()
+                }
             }
         }
     }
@@ -248,6 +321,7 @@ CenteredGridView {
         width: pcGrid.cellWidth - 12
         height: pcGrid.cellHeight - 12
         grid: pcGrid
+        escapeUp: pcGrid.focusHomeOrToolbar
 
         property alias pcContextMenu : pcContextMenuLoader.item
 
@@ -275,12 +349,12 @@ CenteredGridView {
 
         Image {
             id: pcIcon
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 65
+            x: 24
+            y: 26
             source: "qrc:/res/desktop_windows-48px.svg"
             sourceSize {
-                width: 110
-                height: 110
+                width: 48
+                height: 48
             }
         }
 
@@ -289,12 +363,12 @@ CenteredGridView {
             id: stateIcon
             anchors.horizontalCenter: pcIcon.horizontalCenter
             anchors.verticalCenter: pcIcon.verticalCenter
-            anchors.verticalCenterOffset: !model.online ? -18 : -16
+            anchors.verticalCenterOffset: -6
             visible: !model.statusUnknown && (!model.online || !model.paired)
             source: !model.online ? "qrc:/res/warning_FILL1_wght300_GRAD200_opsz24.svg" : "qrc:/res/baseline-lock-24px.svg"
             sourceSize {
-                width: !model.online ? 75 : 70
-                height: !model.online ? 75 : 70
+                width: 28
+                height: 28
             }
         }
 
@@ -302,9 +376,9 @@ CenteredGridView {
             id: statusUnknownSpinner
             anchors.horizontalCenter: pcIcon.horizontalCenter
             anchors.verticalCenter: pcIcon.verticalCenter
-            anchors.verticalCenterOffset: -15
-            width: 75
-            height: 75
+            anchors.verticalCenterOffset: -6
+            width: 40
+            height: 40
             visible: model.statusUnknown
             running: visible
         }
@@ -313,30 +387,29 @@ CenteredGridView {
             id: pcNameText
             text: model.name
 
-            width: parent.width - 40
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: pcIcon.bottom
-            anchors.topMargin: 12
-            height: 48
-            font.pixelSize: 25
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
+            anchors.left: pcIcon.right
+            anchors.leftMargin: 16
+            anchors.right: availabilityBadge.left
+            anchors.rightMargin: 10
+            anchors.verticalCenter: pcIcon.verticalCenter
+            font.pixelSize: 22
+            font.weight: Font.DemiBold
             elide: Text.ElideRight
         }
 
         Label {
             id: hostStatus
-            anchors.top: pcNameText.bottom
-            anchors.topMargin: 2
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: parent.width - 32
+            anchors.top: pcIcon.bottom
+            anchors.topMargin: 14
+            anchors.left: parent.left
+            anchors.leftMargin: 24
+            width: parent.width - 48
             text: model.statusUnknown ? qsTr("Checking host availability…") :
-                  !model.online ? (model.wakeable ? qsTr("Offline — Wake PC is available") : qsTr("Host offline — check connection")) :
+                  !model.online ? (model.wakeable ? qsTr("Asleep or off") : qsTr("Host offline — check connection")) :
                   !model.paired ? qsTr("Pair this computer to continue") :
                                   qsTr("Ready · %1").arg(model.profileSummary)
             color: "#94A3B8"
-            font.pixelSize: 13
-            horizontalAlignment: Text.AlignHCenter
+            font.pixelSize: 14
             elide: Text.ElideRight
         }
 
@@ -365,6 +438,20 @@ CenteredGridView {
             onClicked: computerModel.chooseMonitorForComputer(index)
             ToolTip.visible: hovered
             ToolTip.text: qsTr("Choose a physical or virtual monitor for this host (D key)")
+        }
+
+        Button {
+            objectName: "wakeAndConnectButton"
+            anchors.right: parent.right
+            anchors.rightMargin: 20
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 12
+            // Start host needs its own confirmation, so it keeps this spot when it is set up
+            visible: !model.online && !model.statusUnknown && model.wakeable && !model.recoveryEligible
+            focusPolicy: Qt.NoFocus
+            text: qsTr("Wake and connect")
+            font.pixelSize: 12
+            onClicked: pcGrid.playOn(computerModel.uuidAt(index), 0, "")
         }
 
         Button {
@@ -399,6 +486,11 @@ CenteredGridView {
                         pcGrid.selectHost(index, model.name, true)
                     }
                     visible: model.online && model.paired
+                }
+                NavigableMenuItem {
+                    text: qsTr("Wake and connect")
+                    onTriggered: pcGrid.playOn(computerModel.uuidAt(index), 0, "")
+                    visible: !model.online && model.wakeable
                 }
                 NavigableMenuItem {
                     text: qsTr("Wake PC")
@@ -659,6 +751,54 @@ CenteredGridView {
     }
 
     NavigableMessageDialog {
+        id: wakeDialog
+        objectName: "wakeDialog"
+        property string uuid: ""
+        property int appId: 0
+        property int seconds: 0
+        showSpinner: true
+        standardButtons: Dialog.Cancel
+        closePolicy: Popup.CloseOnEscape
+
+        function start(hostUuid, id, appName, host) {
+            uuid = hostUuid
+            appId = id || 0
+            seconds = 0
+            title = host.statusUnknown ? qsTr("Looking for %1").arg(host.name) : qsTr("Waking %1").arg(host.name)
+            text = appId > 0 ? qsTr("%1 starts as soon as the PC is ready.").arg(appName) : qsTr("Its games open as soon as the PC is ready.")
+            open()
+            poll()
+            wakeTimer.start()
+        }
+        function poll() {
+            var index = computerModel.indexOfUuid(uuid)
+            if (index < 0) { close(); return }
+            var host = computerModel.get(index)
+            if (host.online) {
+                close()
+                pcGrid.playOn(uuid, appId, "")
+                return
+            }
+            // Repeat now and then: a PC that was still shutting down misses the first one.
+            if (seconds % 15 === 0 && !host.statusUnknown && host.wakeable) computerModel.wakeComputer(index)
+            if (++seconds > 120 || (!host.statusUnknown && !host.wakeable)) {
+                close()
+                errorDialog.text = qsTr("%1 didn't answer. Check that it is on and connected to the network.").arg(host.name)
+                errorDialog.helpText = ""
+                errorDialog.open()
+            }
+        }
+        onClosed: wakeTimer.stop()
+
+        Timer {
+            id: wakeTimer
+            interval: 1000
+            repeat: true
+            onTriggered: wakeDialog.poll()
+        }
+    }
+
+    NavigableMessageDialog {
         id: hostAuthWaitDialog
         objectName: "hostAuthWaitDialog"
         title: qsTr("Checking host access")
@@ -743,7 +883,7 @@ CenteredGridView {
         standardButtons: Dialog.Yes | Dialog.No
 
         onAccepted: {
-            computerModel.deleteComputer(pcIndex)
+            pcGrid.removeComputer(pcIndex)
         }
     }
 

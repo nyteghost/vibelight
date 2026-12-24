@@ -20,6 +20,8 @@
         <file>gui/ConsoleSpinBox.qml</file>
         <file>gui/main.qml</file>
         <file>gui/PcView.qml</file>
+        <file>gui/HomePanel.qml</file>
+        <file>gui/HomeButton.qml</file>
         <file>gui/HostProfileDialog.qml</file>
         <file>gui/BottleneckDialog.qml</file>
         <file>gui/AppView.qml</file>

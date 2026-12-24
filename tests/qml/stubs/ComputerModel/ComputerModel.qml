@@ -46,11 +46,13 @@ ListModel {
     property string lastPairPin: ""
     function pairComputer(index, pin) { pairCount++; lastPairIndex = index; lastPairPin = pin }
     function testConnectionForComputer(index) {}
-    function wakeComputer(index) {}
+    property int wakeCount: 0
+    property int deleteCount: 0
+    function wakeComputer(index) { wakeCount++ }
     function recoveryAlias(uuid) { return lastRecoveryAlias }
     function recoverHost(uuid, alias) { recoveryCount++; lastRecoveryAlias = alias; return "" }
     function checkRecoveryHost(uuid, alias) { recoveryCheckCount++; lastRecoveryAlias = alias; return "" }
     function deliverRecovery(message) { recoveryCompleted("test-host", message) }
     function renameComputer(index, name) {}
-    function deleteComputer(index) {}
+    function deleteComputer(index) { deleteCount++ }
 }

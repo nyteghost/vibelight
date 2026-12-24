@@ -11,6 +11,7 @@ public final class TvPreferences {
         SharedPreferences p = prefs(c);
         if (!p.getBoolean("vibe_tv_initialized", false)) {
             profile(c, TvPolicy.Profile.BALANCED);
+            TvPrefs.applyPreset(c, com.limelight.tv.logic.QualityPreset.BALANCED);
             p.edit().putBoolean("vibe_tv_initialized", true).putBoolean("checkbox_small_icon_mode", false).apply();
         }
     }

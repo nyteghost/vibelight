@@ -14,6 +14,11 @@ for modern in ('TvLibraryActivity','TvPairActivity','TvSettingsActivity','TvAddP
 game_src=(root/'app/src/main/java/com/limelight/Game.java').read_text()
 for hook in ('TvStreamUi.attach(this)','TvStreamUi.onKey(this, event)','TvStreamUi.onMotion(this, event)','TvStreamUi.connectionStarted(this)','TvStreamUi.failed(Game.this','TvStreamUi.detach(this)'):
     assert hook in game_src, hook
+assert game_src.count('TvStreamUi.skipPortTest(this) ? ')==2
+assert game_src.count('TvStreamUi.hostMessage(Game.this, message)')==1
+decoder_src=(root/'app/src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java').read_text()
+assert 'TvStreamUi.statsWanted()' in decoder_src and 'TvStreamUi.stats(context' in decoder_src
+assert 'vibeDownloadMbps' in (root/'app/src/main/java/com/limelight/nvstream/http/NvHTTP.java').read_text()
 assert 'SpinnerDialog.displayDialog(this, getResources().getString(R.string.conn_establishing_title)' not in game_src
 ctl=(root/'app/src/main/java/com/limelight/binding/input/ControllerHandler.java').read_text()
 assert 'TvStreamUi.inputBlocked()' in ctl and 'vibeReleaseAll' in ctl and 'TvStreamUi.onQuitCombo(activityContext)' in ctl

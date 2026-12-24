@@ -44,6 +44,9 @@ public final class SettingsCatalog {
     public static final String KEY_REDUCE_EFFECTS = "vibe_reduce_effects";
     public static final String KEY_DISPLAY_NAME = "vibe_display_name";
     public static final String KEY_PANEL_COMBO = "vibe_combo_opens_panel";
+    public static final String KEY_READOUT = "vibe_stream_readout";
+    public static final String KEY_RECONNECT = "vibe_auto_reconnect";
+    public static final String KEY_GAME_MODE = "vibe_tv_game_mode";
 
     private static List<String> l(String... s) { return Collections.unmodifiableList(Arrays.asList(s)); }
 
@@ -63,7 +66,10 @@ public final class SettingsCatalog {
         a.add(action(Group.GENERAL, "classic", "Classic dashboard", "The previous Vibelight TV home screen, kept for recovery", "old previous fallback recovery"));
         a.add(action(Group.GENERAL, "pcs", "Pair & manage PCs (advanced)", "The full Moonlight PC manager", "pair unpair remove delete host"));
 
-        a.add(new Item(Group.STREAMING, Type.PROFILE, "profile", "Streaming quality profile", "Changes bitrate only; applies to the next stream", "quality bitrate low latency balanced best picture", BitrateProfile.KEY_BITRATE, null, null, null));
+        a.add(new Item(Group.STREAMING, Type.PROFILE, "profile", "Streaming quality profile", "Sets frame rate, bitrate and smoothness for the next stream", "quality preset bitrate gaming low latency balanced best picture", null, null, null, null));
+        a.add(action(Group.STREAMING, "tune", "Tune for this TV", "Tests the network, decoder and display, then suggests settings", "tune automatic recommend speed test bandwidth"));
+        a.add(toggle(Group.STREAMING, KEY_RECONNECT, "Reconnect automatically", "After a dropped stream, returns to the same game if it is still running", "reconnect retry drop", true));
+        a.add(toggle(Group.STREAMING, KEY_READOUT, "Live readout", "One line with frame rate, network delay and loss while playing", "stats fps overlay latency", false));
         a.add(choice(Group.STREAMING, "list_resolution", "Resolution", "Streaming resolution", "resolution 4k 1080p 720p 1440p",
                 l("1280x720", "1920x1080", "2560x1440", "3840x2160"), l("720p", "1080p", "1440p", "4K"), "3840x2160"));
         a.add(choice(Group.STREAMING, "list_fps", "Frame rate", "Frames per second", "fps frame rate 60 120 30",
@@ -75,6 +81,7 @@ public final class SettingsCatalog {
         a.add(toggle(Group.STREAMING, "checkbox_enable_sops", "Optimize game settings", "Let the PC adjust game settings for this stream", "sops optimize", true));
 
         a.add(toggle(Group.DISPLAY, "checkbox_enable_hdr", "HDR", "Requests HDR10. Needs an HDR display, HEVC Main10 decoder and HDR on the PC", "hdr hdr10 10-bit", false));
+        a.add(toggle(Group.DISPLAY, KEY_GAME_MODE, "TV game mode while streaming", "Asks the TV for its low-delay picture mode. The TV decides", "allm low latency game mode delay", true));
         a.add(toggle(Group.DISPLAY, "checkbox_full_range", "Full-range video", "Experimental; only if blacks look washed out", "range color", false));
         a.add(toggle(Group.DISPLAY, "checkbox_stretch_video", "Stretch to full screen", "Ignores the aspect ratio", "stretch aspect", false));
         a.add(toggle(Group.DISPLAY, "checkbox_reduce_refresh_rate", "Allow refresh rate reduction", "Lets the TV match a lower stream frame rate", "refresh rate hz", false));
@@ -96,7 +103,7 @@ public final class SettingsCatalog {
         a.add(toggle(Group.ACCESSIBILITY, KEY_REDUCE_EFFECTS, "Reduce effects", "Turns off motion, scaling and animated rings", "motion animation reduce effects accessibility", false));
         a.add(toggle(Group.ACCESSIBILITY, "checkbox_disable_warnings", "Hide connection warnings", "Hide poor-connection notices during streams", "warnings", false));
 
-        a.add(toggle(Group.ADVANCED, "checkbox_enable_perf_overlay", "Statistics overlay", "Measured FPS, decode time, frame loss and RTT while streaming", "stats statistics overlay performance", false));
+        a.add(toggle(Group.ADVANCED, "checkbox_enable_perf_overlay", "Detailed statistics", "Every measured value on screen while streaming", "stats statistics overlay performance", false));
         a.add(toggle(Group.ADVANCED, "checkbox_unlock_fps", "Unlock all frame rates", "Offer frame rates the display may not support", "unlock fps", false));
         a.add(action(Group.ADVANCED, "all-settings", "All settings", "Every Moonlight streaming, input and on-screen control option", "advanced stock moonlight everything"));
 

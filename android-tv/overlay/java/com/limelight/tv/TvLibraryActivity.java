@@ -7,7 +7,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
-import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
@@ -27,6 +26,7 @@ import com.limelight.nvstream.http.PairingManager;
 import com.limelight.tv.logic.Library;
 import com.limelight.tv.logic.RecentGames;
 import com.limelight.tv.ui.ArtworkLoader;
+import com.limelight.tv.ui.GameBanner;
 import com.limelight.tv.ui.Vibe;
 import com.limelight.tv.ui.VibeDialog;
 import com.limelight.utils.ServerHelper;
@@ -41,7 +41,6 @@ import java.util.concurrent.Executors;
 /** Screen 3 — game library: cinematic spotlight, recent row, wide banners, search and sort. */
 public final class TvLibraryActivity extends Activity implements HostService.Listener {
     public static final String EXTRA_HOST = "vibe_host_uuid";
-    public static final String EXTRA_RESUME = "vibe_resume";
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private HostService service;
@@ -52,7 +51,7 @@ public final class TvLibraryActivity extends Activity implements HostService.Lis
     private Library.Sort sort = Library.Sort.NAME;
     private String query = "";
     private long loadGeneration;
-    private boolean loaded, autoResumeDone;
+    private boolean loaded;
 
     private ImageView backdrop, spotArt;
     private TextView spotTitle, spotMeta, hostLine, sortButton;
@@ -199,7 +198,6 @@ public final class TvLibraryActivity extends Activity implements HostService.Lis
                     for (NvApp a : list) { apps.put(a.getAppId(), a); games.add(new Library.Game(a.getAppId(), a.getAppName(), a.isHdrSupported())); }
                     loaded = true;
                     renderRows();
-                    maybeAutoResume();
                 });
             } catch (Exception e) {
                 final String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -216,13 +214,6 @@ public final class TvLibraryActivity extends Activity implements HostService.Lis
                 });
             }
         });
-    }
-
-    private void maybeAutoResume() {
-        if (autoResumeDone || !getIntent().getBooleanExtra(EXTRA_RESUME, false)) return;
-        autoResumeDone = true;
-        NvApp running = host == null ? null : apps.get(host.runningGameId);
-        if (running != null) launch(running);
     }
 
     private void renderRows() {
@@ -277,53 +268,12 @@ public final class TvLibraryActivity extends Activity implements HostService.Lis
     private View firstCard;
 
     private View banner(final NvApp app, String rowKey) {
-        final FrameLayout card = new FrameLayout(this);
-        card.setTag(rowKey + ":" + app.getAppId());
-        card.setFocusable(true);
-        card.setClickable(true);
-        card.setForeground(Vibe.focusable(this, 0, Vibe.RADIUS_SMALL_DP));
-        card.setBackground(Vibe.rounded(this, Vibe.SURFACE, 0, Vibe.RADIUS_SMALL_DP, 0));
-        card.setClipToOutline(true);
-        final ImageView bg = new ImageView(this);
-        bg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        bg.setAlpha(0.35f);
-        card.addView(bg, new FrameLayout.LayoutParams(-1, -1));
-        final ImageView fg = new ImageView(this);
-        fg.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        card.addView(fg, new FrameLayout.LayoutParams(-1, -1));
-        final TextView name = Vibe.oneLine(this, app.getAppName(), Vibe.LABEL, Vibe.TEXT, true);
-        name.setPadding(dp(14), dp(22), dp(14), dp(10));
-        name.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xE6060918, 0x00060918}));
-        card.addView(name, Vibe.frame(-1, -2, Gravity.BOTTOM));
-        if (app.isHdrSupported()) {
-            TextView hdr = Vibe.oneLine(this, "HDR", Vibe.LABEL, Vibe.BG, true);
-            hdr.setPadding(dp(10), dp(2), dp(10), dp(2));
-            hdr.setBackground(Vibe.rounded(this, Vibe.ACCENT2, 0, 999, 0));
-            FrameLayout.LayoutParams lp = Vibe.frame(-2, -2, Gravity.TOP | Gravity.END);
-            lp.setMargins(0, dp(8), dp(8), 0);
-            card.addView(hdr, lp);
-        }
-        if (host != null && host.runningGameId == app.getAppId()) {
-            TextView run = Vibe.oneLine(this, "Running", Vibe.LABEL, Vibe.BG, true);
-            run.setPadding(dp(10), dp(2), dp(10), dp(2));
-            run.setBackground(Vibe.rounded(this, Vibe.ACCENT, 0, 999, 0));
-            FrameLayout.LayoutParams lp = Vibe.frame(-2, -2, Gravity.TOP | Gravity.START);
-            lp.setMargins(dp(8), dp(8), 0, 0);
-            card.addView(run, lp);
-        }
-        // Clean text fallback until (or unless) host art arrives.
-        name.setGravity(Gravity.START);
-        ArtworkLoader.get(this).load(this, fg, host, service.binder().getUniqueId(), app, bmp -> {
-            if (bmp != null) bg.setImageBitmap(bmp);
+        final View card = GameBanner.build(this, host, service.binder().getUniqueId(), app, bmp -> {
             if (bmp != null && spotlight == app) renderSpotlight(app);
         });
+        card.setTag(rowKey + ":" + app.getAppId());
         card.setOnClickListener(v -> launch(app));
-        Vibe.focusMotion(card, 1.06f);
-        final View.OnFocusChangeListener motion = card.getOnFocusChangeListener();
-        card.setOnFocusChangeListener((v, has) -> {
-            if (motion != null) motion.onFocusChange(v, has);
-            if (has) renderSpotlight(app);
-        });
+        GameBanner.focus(card, () -> renderSpotlight(app));
         return card;
     }
 

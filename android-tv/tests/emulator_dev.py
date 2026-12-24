@@ -111,6 +111,7 @@ try:
         instrument('TvDesignProbe', 'Design checks passed:')
         try:
             instrument('TvStreamProbe', 'Stream UI checks passed:')
+            instrument('TvHomeProbe', 'Home checks passed:')
         finally:
             # Probe screenshots live in the app's private files; a debuggable build allows run-as.
             names = subprocess.run(['adb', 'shell', 'run-as', pkg, 'ls', 'files/probe'], capture_output=True, text=True).stdout.split()

@@ -44,7 +44,7 @@ The APK keeps the existing beta identity: `io.github.nyteghost.vibelight.tv.beta
 - **During a stream:** press **Back on the remote**, or **Start + Back + LB + RB** on a
   controller, to open the Vibelight panel (at most one third of the screen). Back closes it.
   The combo behaviour can be switched back to "disconnect immediately" in Settings → Controls.
-- Bitrate profiles apply to the **next** stream: the Android core has no live bitrate control.
+- Quality presets apply to the **next** stream: the Android core has no live bitrate control.
 
 ## What CI verifies and what it does not
 

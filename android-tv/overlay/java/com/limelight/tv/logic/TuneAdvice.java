@@ -33,7 +33,7 @@ public final class TuneAdvice {
         String link = wired ? "Wired connection" : "Wi-Fi connection";
         why.add(measured ? link + ": " + Math.round(mbps) + " Mbps from your PC." : link + ". The speed wasn't measured.");
         why.add(displayHeight >= 2160 ? "The TV shows 4K." : "The TV is set to " + displayHeight + "p.");
-        why.add(!decoderChecked ? "I couldn't check the video decoder." : decodes4k ? "The video decoder handles 4K at 60 FPS." : "The video decoder doesn't report 4K at 60 FPS.");
+        why.add(!decoderChecked ? "The video decoder couldn't be checked." : decodes4k ? "The video decoder handles 4K at 60 FPS." : "The video decoder doesn't report 4K at 60 FPS.");
 
         boolean uhd = displayHeight >= 2160 && decoderChecked && decodes4k && !slow && (measured || wired);
         QualityPreset preset = safeKbps < DEFAULT_4K60_KBPS / 2 ? QualityPreset.GAMING : QualityPreset.BALANCED;

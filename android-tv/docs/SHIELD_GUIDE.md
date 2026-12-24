@@ -192,7 +192,7 @@ explicitly revoked on the host afterward.
 | Black picture or decoder error | Try 1080p60 SDR, auto codec or H.264; inspect Diagnostics and the actual overlay decoder. |
 | Stutter or frame loss | Confirm Ethernet on both ends; lower bitrate, then resolution; compare the same settings in Moonlight. |
 | No audio / delay | Stereo first, Shield/TV audio path, surround off for isolation; do not assume network RTT includes audio/display latency. |
-| Connection lost | Return to PC/library and reconnect manually. Automatic retry is not implemented. Confirm host session state before restarting. |
+| Connection lost | Vibelight retries up to five times; press Cancel to stop. A failed first start is not retried. Confirm host session state before restarting. |
 | Displays not restored after disconnect | Record the case and inspect host-owned virtual displays using existing host controls. Do not remove physical monitors or change drivers as an automatic fix. |
 
 ## Physical Shield acceptance checklist

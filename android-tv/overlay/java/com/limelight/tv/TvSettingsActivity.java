@@ -31,7 +31,7 @@ import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvHTTP;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.StreamSettings;
-import com.limelight.tv.logic.BitrateProfile;
+import com.limelight.tv.logic.QualityPreset;
 import com.limelight.tv.logic.SettingsCatalog;
 import com.limelight.tv.ui.RingView;
 import com.limelight.tv.ui.Vibe;
@@ -187,17 +187,20 @@ public final class TvSettingsActivity extends Activity implements HostService.Li
         LinearLayout box = Vibe.column(this, 12);
         box.setPadding(dp(24), dp(16), dp(24), dp(16));
         box.setBackground(Vibe.rounded(this, Vibe.SURFACE, 0, Vibe.RADIUS_SMALL_DP, 0));
-        int kbps = prefs.getInt(BitrateProfile.KEY_BITRATE, BitrateProfile.BALANCED.kbps);
-        box.addView(Vibe.oneLine(this, item.title + " · " + BitrateProfile.describe(kbps), Vibe.BODY, Vibe.TEXT, true));
-        box.addView(Vibe.text(this, item.summary + ". Low latency 35, Balanced 50, Best picture 75 Mbps. Resolution, frame rate and HDR are not changed.", Vibe.LABEL, Vibe.TEXT2, false));
+        final QualityPreset current = TvPrefs.preset(this);
+        box.addView(Vibe.oneLine(this, item.title + " · " + TvPrefs.presetLabel(this), Vibe.BODY, Vibe.TEXT, true));
+        box.addView(Vibe.text(this, item.summary + ". Now " + TvPrefs.streamSummary(this) + ".", Vibe.LABEL, Vibe.TEXT2, false));
         LinearLayout r = Vibe.row(this, 14);
-        for (final BitrateProfile p : BitrateProfile.values()) {
-            TextView b = Vibe.button(this, p.label, p.kbps == kbps, v -> {
-                TvPrefs.applyBitrateOnly(this, p);
+        for (final QualityPreset p : QualityPreset.values()) {
+            TextView b = Vibe.button(this, p.label, p == current, v -> {
+                TvPrefs.applyPreset(this, p);
                 render();
+                View again = content.findViewWithTag("preset:" + p.name());
+                if (again != null) again.requestFocus();
             });
+            b.setTag("preset:" + p.name());
             b.setPadding(dp(12), b.getPaddingTop(), dp(12), b.getPaddingBottom());
-            b.setContentDescription(p.label + (p.kbps == kbps ? ", selected" : ""));
+            b.setContentDescription(TvQuality.describe(this, p) + (p == current ? ", selected" : ""));
             r.addView(b, Vibe.weight(1));
         }
         box.addView(r);
@@ -252,11 +255,11 @@ public final class TvSettingsActivity extends Activity implements HostService.Li
                 String[] wh = value.split("x");
                 int w = Integer.parseInt(wh[0]), h = Integer.parseInt(wh[1]);
                 int fps = Integer.parseInt(prefs.getString("list_fps", "60"));
-                return decoderSupports(w, h, fps) ? "" : "  (not advertised at " + fps + " FPS)";
+                return TvDevice.decodes(w, h, fps) ? "" : "  (not advertised at " + fps + " FPS)";
             }
             if ("list_fps".equals(key)) {
                 String[] wh = prefs.getString("list_resolution", "1920x1080").split("x");
-                return decoderSupports(Integer.parseInt(wh[0]), Integer.parseInt(wh[1]), Integer.parseInt(value)) ? "" : "  (not advertised at this resolution)";
+                return TvDevice.decodes(Integer.parseInt(wh[0]), Integer.parseInt(wh[1]), Integer.parseInt(value)) ? "" : "  (not advertised at this resolution)";
             }
             if ("video_format".equals(key) && "forceav1".equals(value)) return hasDecoder("video/av01") ? "" : "  (no AV1 decoder)";
         } catch (RuntimeException ignored) {
@@ -269,18 +272,6 @@ public final class TvSettingsActivity extends Activity implements HostService.Li
         for (MediaCodecInfo info : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
             if (info.isEncoder()) continue;
             for (String t : info.getSupportedTypes()) if (t.equalsIgnoreCase(mime)) return true;
-        }
-        return false;
-    }
-
-    private static boolean decoderSupports(int w, int h, int fps) {
-        for (MediaCodecInfo info : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
-            if (info.isEncoder()) continue;
-            for (String t : info.getSupportedTypes()) {
-                if (!t.equalsIgnoreCase("video/hevc") && !t.equalsIgnoreCase("video/avc")) continue;
-                MediaCodecInfo.VideoCapabilities v = info.getCapabilitiesForType(t).getVideoCapabilities();
-                if (v != null && v.areSizeAndRateSupported(w, h, fps)) return true;
-            }
         }
         return false;
     }
@@ -310,6 +301,7 @@ public final class TvSettingsActivity extends Activity implements HostService.Li
             case "all-settings": startActivity(new Intent(this, StreamSettings.class)); break;
             case "updates": startActivity(new Intent(this, TvUpdateActivity.class)); break;
             case "display-check": VibeDialog.show(this, "Display capabilities", displayReport()); break;
+            case "tune": TvQuality.tune(this, service, TvPrefs.lastHost(this), this::render); break;
             case "controllers": VibeDialog.show(this, "Connected controllers", controllerReport()); break;
             case "connection-check": connectionCheck(); break;
             case "about": VibeDialog.show(this, "About Vibelight TV", aboutText()); break;
@@ -330,6 +322,7 @@ public final class TvSettingsActivity extends Activity implements HostService.Li
         Display.Mode m = d.getMode();
         b.append("Output mode: ").append(m.getPhysicalWidth()).append("×").append(m.getPhysicalHeight())
                 .append(" at ").append(Math.round(m.getRefreshRate())).append(" Hz\n");
+        b.append("Automatic game mode: ").append(TvDevice.supportsGameMode(this) ? "reported by the TV" : "not reported").append('\n');
         b.append("HDR10 display: ").append(hdr10() ? "reported" : "not reported").append("\n\n");
         try {
             for (MediaCodecInfo info : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {

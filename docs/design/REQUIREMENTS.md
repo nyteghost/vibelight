@@ -21,8 +21,10 @@ themes listed in the authorization prompt are mapped below.
 | S3 Library: spotlight, banners, recent, search, sort, art cache, fallback, HDR badge, launch/resume/quit | `TvLibraryActivity`, `ui/ArtworkLoader`, `logic/Library`, `logic/ArtBudget` | `LogicTest.library/art` | Done · Physical |
 | Truthful recent games (PM) | recorded only in `connectionStarted` | `LogicTest.recentGames` | Done (CI) |
 | S4 In-stream panel ≤ ⅓ width | `TvStreamUi` + `logic/PanelGeometry` | `TvStreamProbe` measures the rendered panel; `LogicTest.panel` | Done (CI) · Physical |
-| S4 Resume / disconnect / quit (confirm) / 3 profiles / stats toggle | `TvStreamUi.refreshPanel` | — | Done · Physical |
-| Bitrate-only preferences (PM) | `TvPrefs.applyBitrateOnly` writes 2 keys | `TvStreamProbe` (resolution/FPS/HDR/codec unchanged), `LogicTest.bitrateProfiles` | Done (CI) |
+| S4 Resume / disconnect / quit (confirm) / 3 presets / stats | `TvStreamUi.refreshPanel` | — | Done · Physical |
+| Presets set frame rate, bitrate and pacing (replaces the bitrate-only rule, approved 2026-12-24) | `TvPrefs.applyPreset`, `logic/QualityPreset` | `TvStreamProbe`, `LogicTest.presets` | CI |
+| S2 Home: continue last game, one-press wake and play, recents | `TvLauncherActivity`, `logic/HomeHero`, `logic/PlayPlan` | `TvHomeProbe`, `LogicTest.hero`/`playPlan` | CI · Physical |
+| S4 Bounded automatic reconnect with Cancel | `TvStreamUi.countDown`, `logic/Reconnect` | `TvStreamProbe`, `LogicTest.reconnect` | CI · Physical |
 | Input interception + release + restore (PM) | `onKey/onMotion` hooks, `ControllerHandler.vibeReleaseAll`, packet gate | `TvStreamProbe` (gate on while open, off after Back), `test_prepare` hook asserts | Done (CI) · Physical |
 | No per-frame work when closed; HDR composition | View GONE; no animation; hooks are boolean checks | — | Done · Physical |
 | S5 Pairing PIN, cancel, success/failure, auto-continue | `TvPairActivity` (stock PairingManager flow) | design probe renders failure state | Done · Physical |

@@ -16,6 +16,7 @@ public final class LogicTest {
         playPlan();
         hero();
         reconnect();
+        hostReason();
         stats();
         place();
         tune();
@@ -26,6 +27,16 @@ public final class LogicTest {
         greeting();
         art();
         System.out.println(checks + " Vibelight TV logic checks passed");
+    }
+
+    static void hostReason() {
+        String core = "Failed to start BioShock (error 503)";
+        check(HostReason.describe(null, "Desk", core).equals(core) && HostReason.describe("  ", "Desk", core).equals(core), "without a reason the core's text stays");
+        check(HostReason.describe("Host PC returned error: The app is updating (Error code: 409)", "Desk", core).equals("Desk says: The app is updating (error 409)"), "the PC's own reason is shown");
+        check(HostReason.describe("Failed to launch application", "Desk", core).equals("Failed to launch application\n" + core), "other messages keep the core's text");
+        String display = HostReason.describe("Host PC returned error: No unreserved Linux private display could be connected (Error code: 503)", "Desk", core);
+        check(display.startsWith("Desk couldn't create the virtual screen") && display.contains("Vibebeam update") && display.endsWith("(error 503)"), "missing virtual screen explained: " + display);
+        check(HostReason.describe("Host PC returned error:  (Error code: 500)", "Desk", core).equals(core), "an empty reason adds nothing");
     }
 
     static void hostStatus() {
@@ -165,7 +176,7 @@ public final class LogicTest {
         check(TuneAdvice.of(false, -1, 2160, true, true).resolution.equals("1920x1080"), "4K is not suggested over unmeasured Wi-Fi");
         a = TuneAdvice.of(false, 8, 2160, true, true);
         check(a.maxKbps == 5000, "bitrate floor");
-        check(TuneAdvice.of(true, 700, 2160, true, false).reasons().contains("couldn't check"), "unknown decoder is said");
+        check(TuneAdvice.of(true, 700, 2160, true, false).reasons().contains("couldn't be checked"), "unknown decoder is said");
     }
 
     static void stages() {

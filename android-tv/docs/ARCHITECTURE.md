@@ -29,7 +29,7 @@ matching complete Android source alongside each APK; no proprietary binary engin
 | File/clipboard/2FA and desktop host profiles | Not ported; no unsupported capability claims |
 | Profiles and advisor | Separate TV preferences and pure Java policy; explicit next-stream changes only |
 | Host discovery | Existing ComputerManagerService/mDNS + manual address activity |
-| Disconnect/reconnect | Core disconnect teardown and manual re-entry; automatic retries/watchdog remain open |
+| Disconnect/reconnect | Core disconnect teardown and manual re-entry; automatic reconnect is bounded and cancelable (`logic/Reconnect`); a watchdog remains open |
 
 The launcher binds the existing discovery service only while foregrounded. It waits
 for service readiness off the UI thread, copies discovery snapshots, preserves

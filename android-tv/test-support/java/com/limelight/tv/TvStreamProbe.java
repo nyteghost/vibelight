@@ -14,6 +14,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 import com.limelight.Game;
+import com.limelight.tv.logic.StreamStats;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -22,7 +23,8 @@ import java.io.FileOutputStream;
  * Debug-only checks of the connection screen and in-stream panel without a PC:
  * (A) the panel on a stand-in activity: opens only after "connected", is at most
  *     one third of the width, blocks controller packets while open, releases on
- *     Back, and its bitrate profiles change only the bitrate keys;
+ *     Back, its presets leave resolution, HDR and codec alone, and a drop
+ *     starts a cancellable reconnect;
  * (B) the real Game activity against an unreachable address: the connection
  *     screen appears and the core's failure is shown with Try again / Back to PCs.
  * No host, pairing, decoding or streaming is simulated or measured.
@@ -60,6 +62,29 @@ public final class TvStreamProbe extends Instrumentation {
             runOnMainSync(() -> found[0] = findText(a.getWindow().getDecorView(), text));
             if (found[0] != null) return found[0];
             SystemClock.sleep(200);
+        }
+        return null;
+    }
+
+    private void click(Activity a, String text) { click(a, text, false); }
+
+    /** Presses the button that contains {@code text}, or whose whole label it is when {@code exact}. */
+    private void click(Activity a, String text, boolean exact) {
+        final View[] found = {null};
+        runOnMainSync(() -> found[0] = findButton(a.getWindow().getDecorView(), text, exact));
+        check(found[0] != null, "no button '" + text + "'");
+        runOnMainSync(found[0]::performClick);
+        waitForIdleSync();
+    }
+
+    private View findButton(View v, String text, boolean exact) {
+        if (v instanceof TextView && v.isFocusable() && v.isShown()) {
+            String s = ((TextView) v).getText().toString();
+            if (exact ? s.equals(text) : s.contains(text)) return v;
+        }
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) {
+            View f = findButton(((ViewGroup) v).getChildAt(i), text, exact);
+            if (f != null) return f;
         }
         return null;
     }
@@ -102,14 +127,27 @@ public final class TvStreamProbe extends Instrumentation {
         check(focus[0] instanceof TextView && "Resume".contentEquals(((TextView) focus[0]).getText()), "panel did not focus Resume");
         shot("S4-panel");
 
-        View best = waitText(a, "Best picture", 1000);
-        check(best != null, "Best picture profile missing");
-        runOnMainSync(best::performClick);
-        waitForIdleSync();
-        check(p.getInt("seekbar_bitrate_kbps", 0) == 75000, "bitrate not applied");
+        click(a, "Stream health");
+        check(TvStreamUi.statsWanted(), "health page does not ask for measurements");
+        TvStreamUi.stats(a, new StreamStats(60, 59.8, 59.7, 0, 4, 1, 3.2, 5.1, 61200));
+        check(waitText(a, "Running well", 2000) != null, "health verdict missing");
+        shot("S4-health");
+        click(a, "Live readout");
+        check(waitText(a, "60 FPS  ·  4 ms network", 2000) != null, "live readout missing");
+        click(a, "Back");
+        check(TvStreamUi.statsWanted(), "readout stopped with the health page");
+        shot("S4-readout");
+        p.edit().putBoolean("vibe_stream_readout", false).commit();
+        click(a, "Quality");
+        shot("S4-quality");
+        click(a, "Quality", true);
+        check(p.getInt("seekbar_bitrate_kbps", 0) == 25000 && "smoothness".equals(p.getString("frame_pacing", "")), "preset not applied");
         check("1920x1080".equals(p.getString("list_resolution", "")) && "60".equals(p.getString("list_fps", ""))
                 && p.getBoolean("checkbox_enable_hdr", false) && "forceh265".equals(p.getString("video_format", "")),
-                "profile changed a non-bitrate preference");
+                "preset changed resolution, frame rate, HDR or codec");
+        check(waitText(a, "Reconnect now", 1000) != null, "no way to apply the preset now");
+        click(a, "Back");
+        check(!TvStreamUi.statsWanted(), "measurements still requested with nothing showing them");
         p.edit().putBoolean("checkbox_enable_hdr", false).putString("video_format", "auto").commit();
 
         runOnMainSync(() -> {
@@ -121,9 +159,17 @@ public final class TvStreamProbe extends Instrumentation {
         final View[] after = {null};
         runOnMainSync(() -> after[0] = TvStreamUi.panelView(a));
         check(after[0] == null, "panel still open after Back");
+        runOnMainSync(() -> TvStreamUi.failed(a, "Connection terminated", "probe", null, -102));
+        check(waitText(a, "Reconnecting to Probe PC", 2000) != null, "a dropped stream did not start reconnecting");
+        check(waitText(a, "Try 1 of 5", 2000) != null, "no attempt counter");
+        shot("S1-reconnecting");
+        click(a, "Cancel");
+        check(waitText(a, "Try again", 2000) != null, "cancelled reconnect did not show the error");
+        SystemClock.sleep(4000);
+        check(waitText(a, "Try again", 500) != null, "a cancelled reconnect went on");
         runOnMainSync(a::finish);
         waitForIdleSync();
-        report.append("panel ").append(w[0]).append("/").append(w[1]).append(" px, input gate and bitrate-only profile verified; ");
+        report.append("panel ").append(w[0]).append("/").append(w[1]).append(" px, input gate, health, readout, presets and cancellable reconnect verified; ");
     }
 
     private void gameFailure(StringBuilder report) {

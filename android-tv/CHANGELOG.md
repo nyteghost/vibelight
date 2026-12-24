@@ -12,13 +12,23 @@
 - New four-digit pairing screen on Moonlight's existing PairingManager flow, with cancel,
   clear failures and automatic continuation to the library.
 - New searchable settings in ten groups that reuse the existing preference keys, including
-  Reduce effects, a real connection check, bitrate-only quality profiles, decoder-aware
+  Reduce effects, a real connection check, quality presets, decoder-aware
   resolution/frame-rate notes and controller options.
 - New connection screen inside the stream activity: calm ring (static when effects are
   reduced), the core's real stages, Cancel, and Try again / Back to PCs on failure.
 - New in-stream panel (≤ one third of the screen): Resume, Disconnect, Quit with
-  confirmation, three bitrate profiles for the next stream, statistics overlay toggle.
+  confirmation, quality presets for the next stream, statistics.
   Opens with remote Back or Start+Back+LB+RB; releases forwarded controller state first.
+- New home: opens on the last game (Continue, Play, Quality, Quit), recent games with art and
+  your PCs below. One press wakes the PC, waits for it and starts the game.
+- Gaming, Balanced and Quality presets set frame rate, bitrate and frame pacing together.
+  They replace the bitrate-only profiles.
+- A dropped stream reconnects on its own, up to five times, with Cancel. It asks the PC
+  first and never starts a different game.
+- Optional live readout, a shorter in-stream menu, and "Tune for this TV", which checks the
+  network, decoder and screen and suggests settings you apply or undo.
+- Asks the TV for its low-delay game mode while streaming (Android 11 and later).
+- The failure screen shows the reason the PC gave instead of only an error number.
 - Vibelight design system (official palette, 24 sp TV type, 48 dp targets, one focus ring),
   triangular logo and launcher banner. Classic dashboard kept for recovery.
 - Non-publishing development CI with a design probe and emulator D-pad walk.

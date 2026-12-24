@@ -22,7 +22,7 @@ Production rollback baseline is Vibebeam 2.0.1-7. Preserve the existing backup:
 Native dark TV dashboard and game tiles; local discovery/manual IP; delegated
 secure PIN pairing; streaming profiles; core MediaCodec/audio/input path; optional
 measured performance overlay and Smart Local next-stream guidance with Undo.
-No PyroWave, cloud AI, automatic live tuning, health rollback or automatic reconnect.
+No PyroWave, cloud AI, automatic live tuning or health rollback.
 
 ## Download / install
 

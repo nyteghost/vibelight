@@ -15,7 +15,8 @@ Updated: 2026-11-01. Branch: beta/next-features-20261028. Production Vibebeam un
 - [x] Integrate Android MediaCodec HEVC/H.264, conditional HDR, audio and input paths.
 - [x] Retain explicit session Resume/Quit and core teardown.
 - [ ] Validate those inherited paths against this Vibebeam build on a physical Shield.
-- [ ] Bounded cancelable automatic reconnect and tested cleanup after crash/network loss.
+- [x] Bounded cancelable automatic reconnect (0.3.0; physical network-loss test pending).
+- [ ] Tested cleanup after crash/network loss.
 - [ ] Client feature contract for host 2FA/monitor ownership extensions.
 
 ## Phase 3 — TV presentation

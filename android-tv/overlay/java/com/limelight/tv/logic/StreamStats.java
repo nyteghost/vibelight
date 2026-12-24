@@ -37,13 +37,13 @@ public final class StreamStats {
 
     public List<String> lines() {
         return Arrays.asList(
-                line("Frames received", receivedFps, " FPS"),
-                line("Frames shown", renderedFps, " FPS"),
-                "Lost on the network: " + (known(lossPercent) ? loss() : "not measured"),
-                "Network round trip: " + (rttMs < 0 ? "not measured" : rttMs + " ms" + (rttVarianceMs >= 0 ? " (varies by " + rttVarianceMs + " ms)" : "")),
-                line("TV decoding", decodeMs, " ms"),
-                line("PC processing", hostMs, " ms"),
-                line("Bitrate", kbps < 0 ? Double.NaN : kbps / 1000.0, " Mbps"));
+                line("Received", receivedFps, " FPS"),
+                line("Shown", renderedFps, " FPS"),
+                "Lost: " + (known(lossPercent) ? loss() : "not measured"),
+                "Network: " + (rttMs < 0 ? "not measured" : rttMs + " ms" + (rttVarianceMs >= 0 ? " ± " + rttVarianceMs : "")),
+                line("Decoding", decodeMs, " ms"),
+                line("PC", hostMs, " ms"),
+                line("Video", kbps < 0 ? Double.NaN : kbps / 1000.0, " Mbps"));
     }
 
     /** Plain-language reading of the numbers, worst cause first. */

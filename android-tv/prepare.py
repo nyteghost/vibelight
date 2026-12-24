@@ -189,6 +189,20 @@ def prepare(upstream, output, number, channel='beta', compose=False):
 
     @Override
     public void onPerfUpdate(final String text) {''')
+    # The PC's own reason for a failed start belongs on the failure screen, not in a toast.
+    replace_once(game, '''    public void displayMessage(final String message) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {''',
+                 '''    public void displayMessage(final String message) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (com.limelight.tv.TvStreamUi.hostMessage(Game.this, message)) return;''')
+    # A PC on the home network or VPN can't be explained by an internet port test; skip its delay.
+    for call in ('MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER, 443, portFlags)',
+                 'MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER,443, portFlags)'):
+        replace_once(game, call, 'com.limelight.tv.TvStreamUi.skipPortTest(this) ? MoonBridge.ML_TEST_RESULT_INCONCLUSIVE : ' + call)
     controller = output/'app/src/main/java/com/limelight/binding/input/ControllerHandler.java'
     replace_once(controller, '''            // All buttons from the quit combo are lifted. Finish the activity now.
             activityContext.finish();''',
@@ -228,7 +242,59 @@ def prepare(upstream, output, number, channel='beta', compose=False):
     public void destroy() {
         if (!stopped) {''')
     replace_once(output/'app/src/main/java/com/limelight/nvstream/http/NvHTTP.java', 'private static boolean verbose = BuildConfig.DEBUG;', 'private static boolean verbose = false;')
+    replace_once(output/'app/src/main/java/com/limelight/nvstream/http/NvHTTP.java',
+                 '    public InputStream getBoxArt(NvApp app) throws IOException {',
+                 '''    /** Vibelight: Mbps from a paired Vibebeam host's speed test. The host refuses while anyone is streaming. */
+    public double vibeDownloadMbps(java.util.concurrent.atomic.AtomicBoolean stop) throws IOException {
+        HttpUrl url = getHttpsUrl(true).newBuilder().addPathSegments("actions/speedtest/down")
+                .addQueryParameter("bytes", "268435456").addQueryParameter("uniqueid", uniqueId).build();
+        Response response = performAndroidTlsHack(httpClientLongConnectTimeout).newCall(new Request.Builder().url(url).get().build()).execute();
+        try (ResponseBody body = response.body()) {
+            if (response.code() == 404) {
+                throw new FileNotFoundException("No speed test on this host");
+            }
+            if (!response.isSuccessful() || body == null) {
+                throw new HostHttpResponseException(response.code(), response.message());
+            }
+            InputStream in = body.byteStream();
+            byte[] chunk = new byte[65536];
+            // Leave out the first 300 ms, while the connection is still speeding up.
+            long from = System.nanoTime() + 300_000_000L, end = from + 2_500_000_000L, now = 0, bytes = 0;
+            int n;
+            while (now < end && !stop.get() && (n = in.read(chunk)) > 0) {
+                now = System.nanoTime();
+                if (now >= from) {
+                    bytes += n;
+                }
+            }
+            if (now - from < 200_000_000L) {
+                throw new IOException("the transfer ended too early to measure");
+            }
+            return bytes * 8000.0 / (now - from);
+        }
+    }
+
+    public InputStream getBoxArt(NvApp app) throws IOException {''')
     decoder = output/'app/src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java'
+    replace_once(decoder, '    private int lastFrameNumber;', '    private int lastFrameNumber;\n    private long vibeWindowBytes;')
+    replace_once(decoder, '        lastFrameNumber = frameNumber;', '        lastFrameNumber = frameNumber;\n        vibeWindowBytes += decodeUnitLength;')
+    replace_once(decoder, '''activeWindowVideoStats.measurementStartTimestamp + 1000) {
+            if (prefs.enablePerfOverlay) {''', '''activeWindowVideoStats.measurementStartTimestamp + 1000) {
+            if (com.limelight.tv.TvStreamUi.statsWanted()) {
+                VideoStats vibe = new VideoStats();
+                vibe.add(lastWindowVideoStats);
+                vibe.add(activeWindowVideoStats);
+                VideoStatsFps vibeFps = vibe.getFps();
+                long vibeRtt = MoonBridge.getEstimatedRttInfo();
+                long vibeMs = SystemClock.uptimeMillis() - activeWindowVideoStats.measurementStartTimestamp;
+                com.limelight.tv.TvStreamUi.stats(context, new com.limelight.tv.logic.StreamStats(prefs.fps, vibeFps.receivedFps, vibeFps.renderedFps,
+                        100.0 * vibe.framesLost / vibe.totalFrames, vibeRtt < 0 ? -1 : (int)(vibeRtt >> 32), vibeRtt < 0 ? -1 : (int)vibeRtt,
+                        (double)vibe.decoderTimeMs / vibe.totalFramesReceived,
+                        vibe.framesWithHostProcessingLatency > 0 ? vibe.totalHostProcessingLatency / 10.0 / vibe.framesWithHostProcessingLatency : Double.NaN,
+                        (int)(vibeWindowBytes * 8 / vibeMs)));
+            }
+            vibeWindowBytes = 0;
+            if (prefs.enablePerfOverlay) {''')
     replace_once(decoder, 'long rttInfo = MoonBridge.getEstimatedRttInfo();',
                  'long rttInfo = MoonBridge.getEstimatedRttInfo();\n                com.limelight.tv.TvTelemetry.sample(context, prefs.fps, (double)lastTwo.framesLost / lastTwo.totalFrames * 100, decodeTimeMs);')
     # Visual identity on inherited pairing/settings/library pages; stream surface stays transparent.

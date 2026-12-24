@@ -12,7 +12,13 @@ public final class LogicTest {
     public static void main(String[] args) {
         hostStatus();
         recentGames();
-        bitrateProfiles();
+        presets();
+        playPlan();
+        hero();
+        reconnect();
+        stats();
+        place();
+        tune();
         stages();
         panel();
         library();
@@ -62,13 +68,104 @@ public final class LogicTest {
         check(many.size() == RecentGames.MAX && many.get(0).appId == 39, "bounded history keeps newest");
     }
 
-    static void bitrateProfiles() {
-        check(BitrateProfile.match(35000) == BitrateProfile.LOW_LATENCY, "low latency match");
-        check(BitrateProfile.match(50000) == BitrateProfile.BALANCED, "balanced match");
-        check(BitrateProfile.match(75000) == BitrateProfile.BEST_PICTURE, "best picture match");
-        check(BitrateProfile.match(42000) == null, "custom bitrate");
-        check(BitrateProfile.describe(42000).startsWith("Custom"), "custom label");
-        check(BitrateProfile.KEY_BITRATE.equals("seekbar_bitrate_kbps"), "reuses core bitrate key");
+    static void presets() {
+        QualityPreset g = QualityPreset.GAMING, b = QualityPreset.BALANCED, q = QualityPreset.QUALITY;
+        check(g.fps(120) == 120 && g.fps(144) == 120 && g.fps(60) == 60 && g.fps(0) == 60, "gaming follows the display within 60..120");
+        check(b.fps(120) == 60 && q.fps(120) == 60, "balanced and quality stay at 60");
+        check(g.kbps(80000) == 60000 && b.kbps(80000) == 80000 && q.kbps(80000) == 100000, "share of the default bitrate");
+        check(q.kbps(140000) == 150000 && g.kbps(1000) == 5000, "bitrate limits");
+        check(g.pacing.equals("latency") && b.pacing.equals("balanced") && q.pacing.equals("smoothness"), "core pacing values");
+        check(QualityPreset.match(60, 80000, "balanced", 120, 80000, 113000) == b, "balanced recognised");
+        check(QualityPreset.match(120, 84750, "latency", 120, 80000, 113000) == g, "gaming uses the bitrate for its own frame rate");
+        check(QualityPreset.match(60, 80000, "latency", 120, 80000, 113000) == null, "edited values are custom");
+    }
+
+    static void playPlan() {
+        HostStatus.Reachability on = HostStatus.Reachability.ONLINE, off = HostStatus.Reachability.OFFLINE;
+        check(PlayPlan.next(HostStatus.of(on, true, 0, true), 0, 5, -1, 0) == PlayPlan.Step.START, "ready starts");
+        check(PlayPlan.next(HostStatus.of(on, true, 5, true), 5, 5, -1, 0) == PlayPlan.Step.START, "same game resumes");
+        check(PlayPlan.next(HostStatus.of(on, true, 9, true), 9, 5, -1, 0) == PlayPlan.Step.OTHER_GAME, "never replaces another game");
+        check(PlayPlan.next(HostStatus.of(on, false, 0, true), 0, 5, 4000, 9000) == PlayPlan.Step.PAIR, "unpaired goes to pairing, even after waking");
+        check(PlayPlan.next(HostStatus.of(off, true, 0, true), 0, 5, -1, 0) == PlayPlan.Step.WAKE, "asleep or off is woken");
+        check(PlayPlan.next(HostStatus.of(off, true, 0, true), 0, 5, 3000, 3000) == PlayPlan.Step.WAIT, "one wake at a time");
+        check(PlayPlan.next(HostStatus.of(off, true, 0, true), 0, 5, 10000, 30000) == PlayPlan.Step.WAKE, "wake repeated every 10 s");
+        check(PlayPlan.next(HostStatus.of(off, true, 0, true), 0, 5, 1000, PlayPlan.TIMEOUT_MS) == PlayPlan.Step.GIVE_UP, "bounded wait");
+        check(PlayPlan.next(HostStatus.of(off, true, 0, false), 0, 5, -1, 0) == PlayPlan.Step.GIVE_UP, "no MAC, no wake");
+        check(PlayPlan.next(HostStatus.of(null, true, 0, false), 0, 5, -1, 1000) == PlayPlan.Step.WAIT, "still checking");
+        check(PlayPlan.next(HostStatus.of(null, true, 0, false), 0, 5, -1, PlayPlan.TIMEOUT_MS) == PlayPlan.Step.GIVE_UP, "checking is bounded too");
+    }
+
+    static void hero() {
+        List<RecentGames.Entry> r = Arrays.asList(new RecentGames.Entry("a", 1, "One", 300), new RecentGames.Entry("b", 2, "Two", 200),
+                new RecentGames.Entry("gone", 3, "Three", 400));
+        Map<String, Integer> running = new HashMap<>();
+        check(HomeHero.pick(r, running) == null, "nothing until a known PC is listed");
+        running.put("a", 0); running.put("b", 0);
+        check(HomeHero.pick(r, running).appId == 1, "newest on a known PC");
+        running.put("b", 2);
+        check(HomeHero.pick(r, running).appId == 2, "a running game comes first");
+        running.put("b", 77);
+        check(HomeHero.pick(r, running).appId == 1, "an unknown running game is not guessed");
+        List<RecentGames.Entry> rest = HomeHero.others(r, running, HomeHero.pick(r, running));
+        check(rest.size() == 1 && rest.get(0).appId == 2, "others exclude the hero and removed PCs");
+    }
+
+    static void reconnect() {
+        check(Reconnect.attemptAfter(0, 5000, -102) == 1, "first drop");
+        check(Reconnect.attemptAfter(2, 5000, -102) == 3, "short connections keep counting");
+        check(Reconnect.attemptAfter(4, 60000, -102) == 1, "a stable connection starts over");
+        check(Reconnect.attemptAfter(5, 5000, -102) == 0, "gives up after five");
+        check(Reconnect.attemptAfter(0, -1, 11) == 0, "a failed first launch is not retried");
+        check(Reconnect.attemptAfter(1, -1, 11) == 2, "a failed relaunch is");
+        check(Reconnect.attemptAfter(0, 60000, -103) == 0 && Reconnect.attemptAfter(1, 60000, -104) == 0, "protected content and conversion errors are final");
+        check(Reconnect.attemptAfter(0, 10000, -100) == 0, "no video on the first try is a setup problem");
+        check(Reconnect.delaySeconds(1) == 2 && Reconnect.delaySeconds(5) == 10 && Reconnect.delaySeconds(99) == 10, "growing bounded delay");
+        check(Reconnect.check(true, 5, 5) == Reconnect.Answer.RELAUNCH, "same game still running");
+        check(Reconnect.check(true, 0, 5) == Reconnect.Answer.GAME_ENDED, "closed game is not started again");
+        check(Reconnect.check(true, 6, 5) == Reconnect.Answer.OTHER_GAME, "other game is left alone");
+        check(Reconnect.check(false, 5, 5) == Reconnect.Answer.UNREACHABLE, "PC not answering");
+    }
+
+    static void stats() {
+        StreamStats s = new StreamStats(60, 59.6, 59.4, 0, 4, 1, 3.2, 5.1, 61200);
+        check(s.compact().equals("60 FPS  ·  4 ms network  ·  0% lost"), "compact: " + s.compact());
+        check(s.verdict().startsWith("Running well"), "healthy");
+        StreamStats u = new StreamStats(60, Double.NaN, Double.NaN, Double.NaN, -1, -1, Double.NaN, -1, -1);
+        check(u.compact().equals("Measuring…"), "nothing measured: " + u.compact());
+        for (String line : u.lines()) check(line.endsWith("not measured"), "unknown is not zero: " + line);
+        check(new StreamStats(60, 58, 58, 3.4, 4, 1, 3, 5, 60000).verdict().contains("network"), "loss names the network");
+        check(new StreamStats(60, 60, 41, 0, 4, 1, 24, 5, 60000).verdict().contains("decode"), "slow decoder named");
+        check(new StreamStats(60, 22, 22, 0, 4, 1, 3, 5, 9000).verdict().contains("still picture"), "few frames is not called a fault");
+        check(new StreamStats(60, 60, 60, 0.04, 4, 1, 3, 5, 60000).compact().endsWith("under 0.1% lost"), "small loss is not zero");
+    }
+
+    static void place() {
+        for (String a : new String[]{"192.168.1.5", "10.200.1.30", "172.16.0.1", "172.31.9.9", "169.254.1.1", "fe80::1", "fd12::1", "[fd12::1]", "cachyos.local"})
+            check(NetworkPlace.of(a) == NetworkPlace.HOME, a + " is home");
+        for (String a : new String[]{"100.64.0.1", "100.127.1.1", "fd7a:115c:a1e0::1"}) check(NetworkPlace.of(a) == NetworkPlace.VPN, a + " is VPN");
+        for (String a : new String[]{"8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.0.1"}) check(NetworkPlace.of(a) == NetworkPlace.AWAY, a + " is away");
+        for (String a : new String[]{null, "", "pc.example.com", "300.1.1.1", "10.evil.com", "2001:db8::1", "127.0.0.1"}) check(NetworkPlace.of(a) == NetworkPlace.UNKNOWN, a + " is unknown");
+        check(NetworkPlace.HOME.label(true).equals("Home network · wired") && NetworkPlace.HOME.label(false).equals("Home network · Wi-Fi"), "labels");
+        check(NetworkPlace.UNKNOWN.label(null).isEmpty(), "unknown is not labelled");
+    }
+
+    static void tune() {
+        TuneAdvice a = TuneAdvice.of(true, 700, 2160, true, true);
+        check(a.resolution.equals("3840x2160") && a.preset == QualityPreset.BALANCED && a.maxKbps == 0, "wired 4K: " + a.resolution);
+        a = TuneAdvice.of(true, 700, 1080, true, true);
+        check(a.resolution.equals("1920x1080"), "never above the display");
+        a = TuneAdvice.of(true, 700, 2160, false, true);
+        check(a.resolution.equals("1920x1080"), "never above the decoder");
+        a = TuneAdvice.of(false, 60, 2160, true, true);
+        check(a.resolution.equals("1920x1080") && a.preset == QualityPreset.GAMING && a.maxKbps == 24000, "slow Wi-Fi: " + a.maxKbps);
+        a = TuneAdvice.of(false, 400, 2160, true, true);
+        check(a.resolution.equals("3840x2160") && a.preset == QualityPreset.BALANCED, "fast Wi-Fi");
+        a = TuneAdvice.of(true, -1, 2160, true, true);
+        check(a.maxKbps == 0 && a.reasons().contains("wasn't measured"), "unknown speed is said, not guessed");
+        check(TuneAdvice.of(false, -1, 2160, true, true).resolution.equals("1920x1080"), "4K is not suggested over unmeasured Wi-Fi");
+        a = TuneAdvice.of(false, 8, 2160, true, true);
+        check(a.maxKbps == 5000, "bitrate floor");
+        check(TuneAdvice.of(true, 700, 2160, true, false).reasons().contains("couldn't check"), "unknown decoder is said");
     }
 
     static void stages() {

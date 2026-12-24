@@ -140,7 +140,7 @@ public final class TvStreamProbe extends Instrumentation {
         check(TvStreamUi.statsWanted(), "readout stopped with the health page");
         shot("S4-readout");
         p.edit().putBoolean("vibe_stream_readout", false).commit();
-        click(a, "Quality");
+        click(a, "Preset");
         shot("S4-quality");
         click(a, "Quality", true);
         check(p.getInt("seekbar_bitrate_kbps", 0) == 25000 && "smoothness".equals(p.getString("frame_pacing", "")), "preset not applied");

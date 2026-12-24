@@ -341,7 +341,7 @@ public final class TvLauncherActivity extends Activity implements HostService.Li
         meta.setText(now + (c.status.canOpenLibrary && !where.isEmpty() ? "  ·  " + where : "")
                 + "  ·  Last played " + DateUtils.getRelativeTimeSpanString(hero.startedAt));
         play.setText(mine ? "Resume" : c.status.canPair ? "Pair" : c.status.kind == HostStatus.Kind.OFFLINE_WAKEABLE ? "Wake and play" : "Play");
-        quality.setText("Quality: " + TvPrefs.presetLabel(this));
+        quality.setText("Preset: " + TvPrefs.presetLabel(this));
         if (!mine && quit.hasFocus()) play.requestFocus();
         quit.setVisibility(mine ? View.VISIBLE : View.GONE);
         loadHeroArt(c);

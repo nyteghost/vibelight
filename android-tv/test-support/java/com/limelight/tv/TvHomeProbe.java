@@ -78,6 +78,7 @@ public final class TvHomeProbe extends Instrumentation {
 
     @Override public void onStart() {
         Bundle result = new Bundle();
+        int code = Activity.RESULT_CANCELED;
         ComputerDatabaseManager db = new ComputerDatabaseManager(getTargetContext());
         ComputerDetails pc = new ComputerDetails();
         pc.uuid = UUID; pc.name = "Probe PC"; pc.macAddress = "02:00:00:00:00:01";
@@ -113,22 +114,22 @@ public final class TvHomeProbe extends Instrumentation {
             final View cancel = waitFor(a, "Cancel", 1000);
             runOnMainSync(cancel::performClick);
             check(waitFor(a, "Continue on Probe PC", 2000) != null, "Cancel did not return to the home screen");
-            final View quality = waitFor(a, "Quality:", 1000);
+            final View quality = waitFor(a, "Preset:", 1000);
             runOnMainSync(quality::performClick);
             shot("12-home-quality");
             sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
             runOnMainSync(a::finish);
             waitForIdleSync();
             result.putString("stream", "Home checks passed: continue, recent games, wake screen and cancel. No PC was simulated.");
-            finish(Activity.RESULT_OK, result);
+            code = Activity.RESULT_OK;
         } catch (Throwable error) {
             try { shot("failure-home"); } catch (Exception ignored) { /* evidence only */ }
             result.putString("stream", android.util.Log.getStackTraceString(error));
-            finish(Activity.RESULT_CANCELED, result);
         } finally {
             db.deleteComputer(pc);
             db.close();
             TvPrefs.get(getTargetContext()).edit().remove(TvPrefs.KEY_RECENT_GAMES).commit();
         }
+        finish(code, result); // Ends the process, so it comes after the cleanup
     }
 }

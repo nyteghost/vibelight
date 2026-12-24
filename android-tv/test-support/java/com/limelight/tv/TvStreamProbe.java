@@ -37,6 +37,8 @@ public final class TvStreamProbe extends Instrumentation {
     private void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
 
     private void shot(String name) {
+        // The view tree is ahead of the screen on a slow emulator; let the frame land.
+        waitForIdleSync(); SystemClock.sleep(800);
         try {
             Bitmap b = getUiAutomation().takeScreenshot();
             if (b == null) return;

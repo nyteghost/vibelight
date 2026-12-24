@@ -645,10 +645,10 @@ public final class TvStreamUi {
         h.panel.addView(Vibe.oneLine(a, h.appName.isEmpty() ? h.hostName : h.appName, Vibe.BODY, Vibe.TEXT2, false));
         add(h, "Resume", true, v -> closePanel(h, true)).setTag("first");
         add(h, "Stream health", false, v -> show(h, Page.HEALTH));
-        add(h, "Quality: " + TvPrefs.presetLabel(a), false, v -> show(h, Page.QUALITY));
+        add(h, "Preset: " + TvPrefs.presetLabel(a), false, v -> show(h, Page.QUALITY));
         add(h, "Disconnect", false, v -> { closePanel(h, false); h.finishedByUs = true; a.finish(); });
         add(h, "Quit game…", false, v -> show(h, Page.CONFIRM_QUIT));
-        h.panel.addView(Vibe.text(a, "Disconnect leaves the game running on your PC.", Vibe.LABEL, Vibe.TEXT2, false));
+        h.panel.addView(Vibe.text(a, "Disconnect keeps the game running.", Vibe.LABEL, Vibe.TEXT2, false));
     }
 
     private static void healthPage(final Holder h) {

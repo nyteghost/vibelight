@@ -114,6 +114,16 @@ Item {
             tryCompare(findChild(pc, "homePlayButton"), "enabled", false)
             compare(home.statusText, "Offline. Turn it on to play.")
         }
+        function test_unreachableComputerStopsTryingAtOnce() {
+            show({ "test-host": [2] })
+            pc.computerModel.setProperty(0, "online", false)
+            findChild(pc, "homeGamesButton").clicked()
+            tryCompare(findChild(pc, "wakeDialog"), "visible", false)
+            compare(pc.computerModel.wakeCount, 0)
+            pc.computerModel.setProperty(0, "online", true)
+            wait(1300)
+            compare(stackView.depth, 1)
+        }
         function test_deletingTheComputerDropsItsGames() {
             show({ "test-host": [2] })
             verify(home.appModel !== null)

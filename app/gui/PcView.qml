@@ -767,8 +767,8 @@ CenteredGridView {
             title = host.statusUnknown ? qsTr("Looking for %1").arg(host.name) : qsTr("Waking %1").arg(host.name)
             text = appId > 0 ? qsTr("%1 starts as soon as the PC is ready.").arg(appName) : qsTr("Its games open as soon as the PC is ready.")
             open()
+            wakeTimer.start() // Before poll(), which may close the dialog
             poll()
-            wakeTimer.start()
         }
         function poll() {
             var index = computerModel.indexOfUuid(uuid)
@@ -788,7 +788,7 @@ CenteredGridView {
                 errorDialog.open()
             }
         }
-        onClosed: wakeTimer.stop()
+        onAboutToHide: wakeTimer.stop()
 
         Timer {
             id: wakeTimer
